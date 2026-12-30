@@ -321,7 +321,7 @@ def _seed_school_full(
     for title, etype, sdate, is_hol in cal_events:
         db.add(AcademicCalendarEvent(school_id=school.id, academic_year_id=ay_curr.id, title=title, event_type=etype, start_date=sdate, end_date=sdate, is_holiday=is_hol))
 
-    # Timetable Periods & Entries
+    # Timetable Periods & Entries (Full Indian School Day: 08:30 to 15:15, Mon-Sat)
     periods = []
     p_defs = [
         (1, "Period 1", "08:30", "09:15", False),
@@ -329,6 +329,10 @@ def _seed_school_full(
         (3, "Short Break", "10:00", "10:20", True),
         (4, "Period 3", "10:20", "11:05", False),
         (5, "Period 4", "11:05", "11:50", False),
+        (6, "Period 5", "11:50", "12:35", False),
+        (7, "Lunch Break", "12:35", "13:15", True),
+        (8, "Period 6", "13:15", "14:00", False),
+        (9, "Period 7", "14:00", "14:45", False),
     ]
     for pno, pname, st_t, en_t, is_b in p_defs:
         p = PeriodConfig(school_id=school.id, period_number=pno, name=pname, start_time=st_t, end_time=en_t, is_break=is_b)
@@ -337,7 +341,7 @@ def _seed_school_full(
     db.flush()
 
     teaching_periods = [p for p in periods if not p.is_break]
-    for day in range(1, 6):
+    for day in range(1, 7):  # Monday to Saturday
         for pi, per in enumerate(teaching_periods):
             db.add(
                 TimetableEntry(

@@ -271,7 +271,7 @@ def get_parent_child_overview(
     db: Session = Depends(get_db),
 ):
     st = _verify_parent_child(db, ctx.school_id, ctx.user_id, student_id)
-    return _build_child_portal_bundle(db, ctx.school_id, st, include_fees=True)
+    return _build_child_portal_bundle(db, ctx.school_id, st, include_fees=False)
 
 
 @router.get("/parent/children/{student_id}/receipts/{payment_id}/pdf")
@@ -335,9 +335,7 @@ def student_portal_overview(
     st = db.query(Student).filter(Student.school_id == ctx.school_id, Student.user_id == ctx.user_id).first()
     if not st:
         raise HTTPException(status_code=404, detail="No student profile linked to this account")
-    st_cfg = db.query(SchoolSetting).filter(SchoolSetting.school_id == ctx.school_id).first()
-    allow_fees = bool(st_cfg.student_portal_show_fees) if st_cfg else False
-    return _build_child_portal_bundle(db, ctx.school_id, st, include_fees=allow_fees)
+    return _build_child_portal_bundle(db, ctx.school_id, st, include_fees=False)
 
 
 @router.get("/student/me/report-card/{exam_id}/pdf")

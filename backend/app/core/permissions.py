@@ -146,12 +146,11 @@ ROLE_PERMISSIONS: Dict[str, Set[str]] = {
         "students.read", "students.write", "students.medical.read", "students.promote",
         "academics.read", "academics.write",
         "attendance.read", "attendance.mark", "attendance.correct", "attendance.leaves.approve",
-        "fees.read",
         "exams.read", "exams.write", "exams.verify", "exams.publish",
         "teachers.read", "teachers.write",
         "communication.read", "communication.write",
         "timetable.read", "timetable.write",
-        "library.read", "transport.read", "hr.read", "inventory.read",
+        "hr.read",
         "reports.read", "reports.export",
         "settings.read", "audit.read",
     },
@@ -161,20 +160,18 @@ ROLE_PERMISSIONS: Dict[str, Set[str]] = {
         "academics.read",
         "fees.read", "fees.write", "fees.collect", "fees.refund", "fees.concession",
         "hr.read", "hr.payroll",
-        "transport.read",
         "reports.read", "reports.export",
         "settings.read",
     },
     ROLE_TEACHER: {
         "dashboard.read",
         "students.read",
-        "academics.read", "academics.homework.write", "academics.materials.write",
+        "academics.read",
         "attendance.read", "attendance.mark", "attendance.leaves.apply",
         "exams.read", "exams.marks.entry",
         "teachers.self",
         "timetable.read",
         "communication.read",
-        "library.read",
     },
     ROLE_PARENT: {
         "portal.parent",
@@ -211,10 +208,11 @@ ROLE_PERMISSIONS: Dict[str, Set[str]] = {
         "dashboard.read",
         "attendance.leaves.apply",
         "communication.read",
-        "inventory.read",
-        "library.read",
     },
 }
+
+FEE_AUTHORIZED_ROLES = {ROLE_PLATFORM_SUPER_ADMIN, ROLE_SCHOOL_ADMIN, ROLE_ACCOUNTANT}
+FEE_PERMISSION_KEYS = {"fees.read", "fees.write", "fees.collect", "fees.concession", "fees.refund"}
 
 
 def resolve_role_permissions(db: Session, role: str, school_id: Optional[str]) -> Set[str]:
@@ -258,6 +256,10 @@ def resolve_role_permissions(db: Session, role: str, school_id: Optional[str]) -
                 perms = loaded & safe_allowed
             except Exception:
                 pass
+
+    # Strict Fee Visibility Policy: ONLY Super Admin, School Admin, and Accountant can see/manage fee details
+    if role not in FEE_AUTHORIZED_ROLES:
+        perms -= FEE_PERMISSION_KEYS
 
     return perms
 

@@ -1,18 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Users, Download, Send, Phone, Mail, FileText } from 'lucide-react';
+import { Users, Send, Phone, Mail, FileText } from 'lucide-react';
 import { api } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
-import { formatINR, todayISO } from '../../utils/format';
+import { todayISO } from '../../utils/format';
 import { Card, LoadingSpinner, Modal, PageHeader, StatCard, StatusBadge, Tabs, btnPrimary, btnSecondary, inputCls } from '../../components/ui/Primitives';
 
-const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export default function ParentPortalPage() {
   const toast = useToast();
   const [children, setChildren] = useState([]);
   const [selectedChildId, setSelectedChildId] = useState('');
   const [bundle, setBundle] = useState(null);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState('results');
   const [loading, setLoading] = useState(true);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveForm, setLeaveForm] = useState({ leave_type: 'Sick Leave', start_date: todayISO(), end_date: todayISO(), reason: '' });
@@ -56,13 +56,11 @@ export default function ParentPortalPage() {
   if (loading && !bundle) return <LoadingSpinner label="Loading Parent Portal..." />;
   if (!bundle) return <Card title="Parent Portal">No linked children found for your account.</Card>;
 
-  const feeAcc = bundle.fees?.accounts?.[0];
-
   return (
     <div className="space-y-6">
       <PageHeader
         title="Parent Portal"
-        subtitle="Verified multi-child family view — strictly scoped to your linked children"
+        subtitle="Verified family view — strictly scoped to your linked children"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {children.length > 0 && (
@@ -85,10 +83,9 @@ export default function ParentPortalPage() {
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard label="Student" value={bundle.student.full_name} subtext={`${bundle.student.class_section} · ${bundle.student.admission_number}`} icon={Users} accent="brand" />
         <StatCard label="Attendance Rate" value={`${bundle.attendance.percentage}%`} subtext={`${bundle.attendance.present_days} / ${bundle.attendance.total_days} recorded days`} accent="emerald" />
-        <StatCard label="Fee Balance Due" value={formatINR(feeAcc?.balance_amount || 0)} subtext={feeAcc ? `Due: ${feeAcc.due_date}` : 'No dues'} accent={feeAcc?.balance_amount > 0 ? 'amber' : 'emerald'} />
         <StatCard label="Latest Exam Result" value={bundle.exam_results[0] ? `${bundle.exam_results[0].percentage}% (${bundle.exam_results[0].grade})` : 'N/A'} subtext={bundle.exam_results[0]?.examination_name || 'No published results'} accent="blue" />
       </div>
 
@@ -96,50 +93,12 @@ export default function ParentPortalPage() {
         active={tab}
         onChange={setTab}
         tabs={[
-          { id: 'overview', label: 'Fees & Receipts' },
           { id: 'results', label: 'Report Cards & Exams' },
           { id: 'attendance', label: 'Attendance History' },
-          { id: 'academics', label: 'Homework & Timetable' },
+          { id: 'timetable', label: 'Class Timetable' },
           { id: 'school', label: 'Announcements, Calendar & Contact' },
         ]}
       />
-
-      {tab === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <Card title="Fee Summary">
-            {bundle.fees?.accounts?.map((a) => (
-              <div key={a.id} className="space-y-2 text-sm">
-                <div className="flex justify-between"><span>Total Annual Fee</span><strong className="tabular-nums">{formatINR(a.total_fee)}</strong></div>
-                <div className="flex justify-between"><span>Approved Concession</span><strong className="text-emerald-700 tabular-nums">- {formatINR(a.concession_amount)}</strong></div>
-                <div className="flex justify-between"><span>Paid Till Date</span><strong className="text-emerald-700 tabular-nums">{formatINR(a.paid_amount)}</strong></div>
-                <div className="flex justify-between border-t pt-2"><span>Balance Payable</span><strong className="text-red-600 tabular-nums">{formatINR(a.balance_amount)}</strong></div>
-                <div className="flex justify-between text-xs text-slate-500"><span>Due Date: {a.due_date}</span><StatusBadge status={a.status} /></div>
-              </div>
-            ))}
-          </Card>
-          <Card title="Download Fee Receipts (Official School PDF)">
-            <div className="space-y-2">
-              {bundle.fees?.payments?.map((p) => (
-                <div key={p.id} className="flex items-center justify-between rounded border border-slate-200 dark:border-slate-800 p-3 text-sm">
-                  <div>
-                    <p className="font-mono text-xs font-semibold">{p.receipt_number}</p>
-                    <p className="text-xs text-slate-500">{p.payment_date} · {p.payment_mode.toUpperCase()}</p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-semibold tabular-nums">{formatINR(p.amount)}</span>
-                    <button
-                      onClick={() => api.downloadFile(`/portal/parent/children/${selectedChildId}/receipts/${p.id}/pdf`, `Receipt_${p.receipt_number.replace(/\//g, '_')}.pdf`, true)}
-                      className={btnSecondary}
-                    >
-                      <Download className="h-3.5 w-3.5" /> Receipt PDF
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Card>
-        </div>
-      )}
 
       {tab === 'results' && (
         <Card title="Published Examination Results">
@@ -178,30 +137,17 @@ export default function ParentPortalPage() {
         </Card>
       )}
 
-      {tab === 'academics' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <Card title="Assigned Homework">
-            <div className="space-y-2.5">
-              {bundle.homework.map((h) => (
-                <div key={h.id} className="rounded border border-slate-200 dark:border-slate-800 p-3 text-xs">
-                  <div className="flex justify-between font-semibold"><span>{h.title}</span><span className="text-brand-700">{h.subject}</span></div>
-                  <p className="text-slate-600 dark:text-slate-300 mt-1">{h.description}</p>
-                  <p className="text-slate-400 mt-1">Due: {h.due_date}</p>
-                </div>
-              ))}
-            </div>
-          </Card>
-          <Card title="Class Timetable">
-            <div className="space-y-1.5 text-xs">
-              {bundle.timetable.map((t, i) => (
-                <div key={i} className="flex justify-between border-b border-slate-100 dark:border-slate-800 py-1.5">
-                  <span className="font-medium">{DAYS[t.day_of_week]} · {t.period} ({t.time})</span>
-                  <span className="text-brand-700 font-semibold">{t.subject}</span>
-                </div>
-              ))}
-            </div>
-          </Card>
-        </div>
+      {tab === 'timetable' && (
+        <Card title="Class Timetable">
+          <div className="space-y-1.5 text-xs">
+            {bundle.timetable.map((t, i) => (
+              <div key={i} className="flex justify-between border-b border-slate-100 dark:border-slate-800 py-1.5">
+                <span className="font-medium">{DAYS[t.day_of_week]} · {t.period} ({t.time})</span>
+                <span className="text-brand-700 font-semibold">{t.subject}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
 
       {tab === 'school' && (

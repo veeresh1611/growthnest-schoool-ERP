@@ -11,6 +11,7 @@ import {
   Edit3,
   Power,
   Save,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -27,6 +28,7 @@ import {
   Tabs,
   btnPrimary,
   btnSecondary,
+  btnDanger,
   inputCls,
 } from '../../components/ui/Primitives';
 
@@ -36,8 +38,6 @@ const ASSIGNABLE_ROLES = [
   'teacher',
   'parent',
   'student',
-  'librarian',
-  'transport_manager',
   'hr_manager',
   'other_staff',
   'school_admin',
@@ -60,6 +60,7 @@ export default function UserManagementPage() {
   // Modals
   const [addOpen, setAddOpen] = useState(false);
   const [editUser, setEditUser] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [credModal, setCredModal] = useState(null);
   const [copied, setCopied] = useState(false);
 
@@ -212,6 +213,18 @@ export default function UserManagementPage() {
     }
   };
 
+  const handlePermanentDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.del(`/users/${deleteTarget.membership_id}`);
+      toast.success(`Account ${deleteTarget.login_id} (${deleteTarget.full_name}) permanently deleted`);
+      setDeleteTarget(null);
+      loadAll();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
   const handleResetPassword = async (u) => {
     try {
       const res = await api.post(`/users/${u.membership_id}/reset-password`);
@@ -266,12 +279,14 @@ export default function UserManagementPage() {
   const groupedCatalog = useMemo(() => {
     const groups = {};
     (rbacData?.catalog || []).forEach((item) => {
-      if (['users.manage', 'settings.write'].includes(item.key)) return;
+      if (['users.manage', 'settings.write', 'academics.homework.write', 'academics.materials.write'].includes(item.key)) return;
+      if (['Library', 'Transport', 'Inventory'].includes(item.module)) return;
+      if (item.module === 'Fees & Finance' && !['school_admin', 'accountant'].includes(selectedRbacRole)) return;
       groups[item.module] = groups[item.module] || [];
       groups[item.module].push(item);
     });
     return groups;
-  }, [rbacData]);
+  }, [rbacData, selectedRbacRole]);
 
   const clsNameMap = useMemo(() => Object.fromEntries(classes.map((c) => [c.id, c.name])), [classes]);
   const activePickCls = classes.find((c) => c.id === pickClassId);
@@ -422,13 +437,22 @@ export default function UserManagementPage() {
                           <KeyRound className="h-3.5 w-3.5" />
                         </button>
                         {r.user_id !== currentUser?.id && (
-                          <button
-                            onClick={() => handleToggleStatus(r)}
-                            className={`rounded border p-1 ${r.is_active ? 'border-red-200 text-red-600 hover:bg-red-50' : 'border-emerald-200 text-emerald-600 hover:bg-emerald-50'}`}
-                            title={r.is_active ? 'Deactivate Account' : 'Reactivate Account'}
-                          >
-                            <Power className="h-3.5 w-3.5" />
-                          </button>
+                          <>
+                            <button
+                              onClick={() => handleToggleStatus(r)}
+                              className={`rounded border p-1 ${r.is_active ? 'border-amber-200 text-amber-600 hover:bg-amber-50' : 'border-emerald-200 text-emerald-600 hover:bg-emerald-50'}`}
+                              title={r.is_active ? 'Deactivate Account' : 'Reactivate Account'}
+                            >
+                              <Power className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => setDeleteTarget(r)}
+                              className="rounded border border-red-200 dark:border-red-900 p-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                              title="Permanently Delete Account"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
                         )}
                       </div>
                     ),
@@ -487,7 +511,7 @@ export default function UserManagementPage() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               <Card className="lg:col-span-3" title="School Roles">
                 <div className="space-y-1">
-                  {rbacData.roles.map((r) => (
+                  {rbacData.roles.filter((r) => ASSIGNABLE_ROLES.includes(r.role)).map((r) => (
                     <button
                       key={r.role}
                       onClick={() => handleSelectRbacRole(r.role)}
@@ -645,6 +669,24 @@ export default function UserManagementPage() {
             <button type="submit" className={btnPrimary}>{editUser ? 'Save Changes' : 'Generate Account & Login ID'}</button>
           </div>
         </form>
+      </Modal>
+
+      {/* PERMANENT DELETE USER CONFIRMATION */}
+      <Modal open={!!deleteTarget} onClose={() => setDeleteTarget(null)} title="Permanently Delete Account?">
+        {deleteTarget && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-700 dark:text-slate-300">
+              Permanently delete <strong>{deleteTarget.full_name}</strong> (<span className="font-mono">{deleteTarget.login_id}</span>)?
+            </p>
+            <p className="text-xs text-slate-500">
+              This removes the account permanently and revokes all access. If you only want to pause access temporarily, use Deactivate instead.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteTarget(null)} className={btnSecondary}>Cancel</button>
+              <button type="button" onClick={handlePermanentDelete} className={btnDanger}><Trash2 className="h-4 w-4" /> Permanently Delete</button>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* GENERATED CREDENTIALS SLIP MODAL */}

@@ -79,13 +79,12 @@ export default function AcademicsPage() {
     <div>
       <PageHeader
         title="Academic Management"
-        subtitle="Configurable CBSE / ICSE / State Board structures, classes, sections, subjects, homework, study materials & calendar"
+        subtitle="Configurable CBSE / ICSE / State Board structures, classes, sections, subjects & academic calendar"
         actions={
           hasPermission('academics.write') && (
             <>
               <button onClick={() => { setForm({ level: 'Primary', display_order: classes.length + 1 }); setModalType('class'); }} className={btnSecondary}><Plus className="h-4 w-4" /> Class</button>
-              <button onClick={() => { setForm({ subject_type: 'Core', default_max_marks: 100, default_pass_marks: 33 }); setModalType('subject'); }} className={btnSecondary}><Plus className="h-4 w-4" /> Subject</button>
-              <button onClick={() => { setForm({ class_id: classes[0]?.id, subject_id: subjects[0]?.id, due_date: todayISO() }); setModalType('homework'); }} className={btnPrimary}><Plus className="h-4 w-4" /> Assign Homework</button>
+              <button onClick={() => { setForm({ subject_type: 'Core', default_max_marks: 100, default_pass_marks: 33 }); setModalType('subject'); }} className={btnPrimary}><Plus className="h-4 w-4" /> Subject</button>
             </>
           )
         }
@@ -98,7 +97,6 @@ export default function AcademicsPage() {
           { id: 'classes', label: `Classes & Sections (${classes.length})` },
           { id: 'subjects', label: `Subjects & Allocation (${subjects.length})` },
           { id: 'board', label: 'Board & Curriculum' },
-          { id: 'homework', label: `Homework & Materials (${homework.length + materials.length})` },
           { id: 'calendar', label: `Calendar & Holidays (${calendar.length})` },
         ]}
       />

@@ -192,17 +192,12 @@ export default function StudentsPage() {
     <div>
       <PageHeader
         title="Admissions & Student Management"
-        subtitle="Enquiries, admissions, directory, 360° student profiles, bulk CSV import, promotions & Transfer Certificates"
+        subtitle="New admissions, directory, 360° student profiles, bulk CSV import, promotions & Transfer Certificates"
         actions={
           hasPermission('students.write') && (
-            <>
-              <button onClick={() => setEnqOpen(true)} className={btnSecondary}>
-                <UserPlus className="h-4 w-4" /> New Enquiry
-              </button>
-              <button onClick={() => setAddOpen(true)} className={btnPrimary}>
-                <Plus className="h-4 w-4" /> Admit Student
-              </button>
-            </>
+            <button onClick={() => setAddOpen(true)} className={btnPrimary}>
+              <Plus className="h-4 w-4" /> Admit Student
+            </button>
           )
         }
       />
@@ -212,7 +207,6 @@ export default function StudentsPage() {
         onChange={setTab}
         tabs={[
           { id: 'directory', label: `Student Directory (${students.length})` },
-          { id: 'enquiries', label: `Admission Enquiries (${enquiries.length})` },
           { id: 'import', label: 'Bulk CSV / Excel Import' },
           { id: 'promote', label: 'Student Promotion' },
           { id: 'tc', label: `Transfer Certificates (${tcs.length})` },

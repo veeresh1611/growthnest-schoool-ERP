@@ -59,10 +59,7 @@ const SCHOOL_NAV_GROUPS = [
     items: [
       { to: '/fees', label: 'Fees & Finance', icon: IndianRupee, perm: 'fees.read' },
       { to: '/communication', label: 'Communication', icon: MessageSquare, perm: 'communication.read' },
-      { to: '/library', label: 'Library', icon: Library, perm: 'library.read' },
-      { to: '/transport', label: 'Transport', icon: Bus, perm: 'transport.read' },
       { to: '/hr', label: 'Staff & HR Payroll', icon: Briefcase, perm: 'hr.read' },
-      { to: '/inventory', label: 'Inventory & Assets', icon: Package, perm: 'inventory.read' },
     ],
   },
   {
@@ -344,12 +341,12 @@ export default function AppShell() {
                   value={searchQ}
                   onChange={(e) => setSearchQ(e.target.value)}
                   onBlur={() => setTimeout(() => setSearchResults(null), 200)}
-                  placeholder="Search students, receipts, teachers, books..."
+                  placeholder="Search students, receipts, teachers..."
                   className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 pl-9 pr-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:border-brand-600 focus:outline-none"
                 />
                 {searchResults && (
                   <div className="absolute left-0 right-0 top-full mt-1 z-40 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-2 text-xs max-h-80 overflow-y-auto">
-                    {['students', 'receipts', 'teachers', 'books'].map((sec) =>
+                    {['students', 'receipts', 'teachers'].map((sec) =>
                       searchResults[sec]?.length ? (
                         <div key={sec} className="mb-2 last:mb-0">
                           <p className="px-2 py-1 text-[10px] font-semibold uppercase text-slate-400">{sec}</p>
@@ -370,7 +367,7 @@ export default function AppShell() {
                         </div>
                       ) : null
                     )}
-                    {!['students', 'receipts', 'teachers', 'books'].some((k) => searchResults[k]?.length) && (
+                    {!['students', 'receipts', 'teachers'].some((k) => searchResults[k]?.length) && (
                       <p className="p-2 text-slate-400 text-center">No results found</p>
                     )}
                   </div>

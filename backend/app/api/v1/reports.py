@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.formatting import format_date_in
-from app.core.permissions import AuthContext, require_permission
+from app.core.permissions import FEE_AUTHORIZED_ROLES, AuthContext, require_permission
 from app.models.academics import AcademicYear, SchoolClass, Section
 from app.models.attendance import StudentAttendance
 from app.models.core import AuditLog, School
@@ -169,9 +169,14 @@ def _build_report_dataset(
     raise HTTPException(status_code=404, detail=f"Unknown report type '{report_type}'")
 
 
+FEE_REPORT_TYPES = {"fee_collection", "outstanding_fees", "defaulters", "financial_summary"}
+
+
 @router.get("/catalog")
 def list_report_catalog(ctx: AuthContext = Depends(require_permission("reports.read"))):
-    return REPORT_CATALOG
+    if ctx.role in FEE_AUTHORIZED_ROLES:
+        return REPORT_CATALOG
+    return [r for r in REPORT_CATALOG if r["id"] not in FEE_REPORT_TYPES]
 
 
 @router.get("/{report_type}")
@@ -187,6 +192,11 @@ def generate_report(
     ctx: AuthContext = Depends(require_permission("reports.read")),
     db: Session = Depends(get_db),
 ):
+    if report_type in FEE_REPORT_TYPES and ctx.role not in FEE_AUTHORIZED_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Fee reports are restricted strictly to Super Admin, School Admin, and Accountant.",
+        )
     title, headers, rows = _build_report_dataset(
         db, ctx.school_id, report_type, academic_year_id, class_id, section_id, date_from, date_to, search
     )

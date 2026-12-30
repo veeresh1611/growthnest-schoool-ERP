@@ -80,7 +80,7 @@ export default function StudentProfilePage() {
     { id: 'overview', label: 'Personal & Family' },
     { id: 'academics', label: `Academic History (${profile.academic_history.length})` },
     { id: 'attendance', label: `Attendance (${profile.attendance_summary.attendance_percent}%)` },
-    { id: 'fees', label: `Fees & Receipts (${profile.fee_payments.length})` },
+    ...(profile.can_view_fees ? [{ id: 'fees', label: `Fees & Receipts (${profile.fee_payments.length})` }] : []),
     { id: 'exams', label: `Exams (${profile.exam_results.length})` },
     { id: 'docs', label: `Documents (${profile.documents.length})` },
     ...(profile.can_view_medical ? [{ id: 'medical', label: 'Medical (Restricted)' }] : []),

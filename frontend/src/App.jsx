@@ -20,10 +20,7 @@ import ParentPortalPage from './pages/portals/ParentPortalPage';
 import StudentPortalPage from './pages/portals/StudentPortalPage';
 import TimetablePage from './pages/operations/TimetablePage';
 import CommunicationPage from './pages/operations/CommunicationPage';
-import LibraryPage from './pages/operations/LibraryPage';
-import TransportPage from './pages/operations/TransportPage';
 import HRPage from './pages/operations/HRPage';
-import InventoryPage from './pages/operations/InventoryPage';
 import NotificationsPage from './pages/operations/NotificationsPage';
 import ReportsPage from './pages/reports/ReportsPage';
 import SchoolSettingsPage from './pages/settings/SchoolSettingsPage';
@@ -113,10 +110,7 @@ export default function App() {
                 <Route path="/exams" element={<ExamsPage />} />
                 <Route path="/timetable" element={<TimetablePage />} />
                 <Route path="/communication" element={<CommunicationPage />} />
-                <Route path="/library" element={<LibraryPage />} />
-                <Route path="/transport" element={<TransportPage />} />
                 <Route path="/hr" element={<HRPage />} />
-                <Route path="/inventory" element={<InventoryPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/users" element={<UserManagementPage />} />
                 <Route path="/settings" element={<SchoolSettingsPage />} />

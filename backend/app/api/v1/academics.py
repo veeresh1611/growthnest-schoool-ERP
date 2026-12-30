@@ -364,6 +364,41 @@ def create_classroom(
     return {"id": obj.id, "name": obj.name}
 
 
+@router.put("/classrooms/{room_id}")
+def update_classroom(
+    room_id: str,
+    payload: ClassroomIn,
+    ctx: AuthContext = Depends(require_permission("academics.write")),
+    db: Session = Depends(get_db),
+):
+    obj = db.query(Classroom).filter(Classroom.id == room_id, Classroom.school_id == ctx.school_id).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Classroom / Room not found")
+    for k, v in payload.model_dump().items():
+        setattr(obj, k, v)
+    db.commit()
+    return {"id": obj.id, "name": obj.name}
+
+
+@router.delete("/classrooms/{room_id}")
+def delete_classroom(
+    room_id: str,
+    ctx: AuthContext = Depends(require_permission("academics.write")),
+    db: Session = Depends(get_db),
+):
+    obj = db.query(Classroom).filter(Classroom.id == room_id, Classroom.school_id == ctx.school_id).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Classroom / Room not found")
+    from app.models.operations import TimetableEntry
+    db.query(TimetableEntry).filter(
+        TimetableEntry.school_id == ctx.school_id,
+        TimetableEntry.classroom_id == room_id,
+    ).update({"classroom_id": None}, synchronize_session=False)
+    db.delete(obj)
+    db.commit()
+    return {"deleted": True}
+
+
 # ---- Subject Allocations & Class Teachers ----
 @router.get("/subject-allocations")
 def list_subject_allocations(

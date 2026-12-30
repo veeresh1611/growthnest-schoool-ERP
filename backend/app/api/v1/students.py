@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.audit import record_audit_log
 from app.core.database import get_db, utcnow
 from app.core.formatting import format_date_in
-from app.core.permissions import ROLE_PARENT, ROLE_STUDENT, AuthContext, require_permission
+from app.core.permissions import FEE_AUTHORIZED_ROLES, ROLE_PARENT, ROLE_STUDENT, AuthContext, require_permission
 from app.core.storage import storage_service
 from app.models.academics import AcademicYear, SchoolClass, Section
 from app.models.attendance import StudentAttendance
@@ -768,17 +768,18 @@ def get_student_profile(
         .limit(60)
         .all()
     )
+    can_view_fees = ctx.role in FEE_AUTHORIZED_ROLES
     fee_accounts = (
         db.query(StudentFeeAccount)
         .filter(StudentFeeAccount.school_id == ctx.school_id, StudentFeeAccount.student_id == st.id)
         .all()
-    )
+    ) if can_view_fees else []
     payments = (
         db.query(FeePayment)
         .filter(FeePayment.school_id == ctx.school_id, FeePayment.student_id == st.id)
         .order_by(FeePayment.payment_date.desc())
         .all()
-    )
+    ) if can_view_fees else []
     results = (
         db.query(ExamResult, Examination)
         .join(Examination, Examination.id == ExamResult.examination_id)
@@ -892,6 +893,7 @@ def get_student_profile(
             for d in docs
         ],
         "can_view_medical": ctx.has_permission("students.medical.read"),
+        "can_view_fees": can_view_fees,
     }
 
 

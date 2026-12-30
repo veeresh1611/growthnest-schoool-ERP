@@ -61,6 +61,7 @@ class OnboardSchoolIn(BaseModel):
     academic_year_end: Optional[date] = None
     plan_id: Optional[str] = None
     billing_cycle: str = "annual"
+    custom_price_inr: Optional[Decimal] = None
     subscription_status: str = "active"
     admin_full_name: str = Field(min_length=2, max_length=180)
     admin_email: Optional[EmailStr] = None  # optional real email! Login ID admin@<code> is always generated
@@ -82,6 +83,16 @@ class SubscriptionPlanIn(BaseModel):
     max_staff: int = 100
     max_storage_gb: int = 10
     features_json: Optional[str] = None
+
+
+class SubscriptionPlanUpdateIn(BaseModel):
+    name: Optional[str] = None
+    price_monthly_inr: Optional[Decimal] = None
+    price_annual_inr: Optional[Decimal] = None
+    max_students: Optional[int] = None
+    max_staff: Optional[int] = None
+    max_storage_gb: Optional[int] = None
+    is_active: Optional[bool] = None
 
 
 class AssignSubscriptionIn(BaseModel):
@@ -173,7 +184,10 @@ def platform_overview(
             "admin_email": admin_row[1].email if admin_row else None,
             "admin_name": admin_row[1].full_name if admin_row else None,
             "storage_used_mb": round((s.storage_used_bytes or 0) / (1024 * 1024), 2),
+            "plan_id": sub[1].id if sub else None,
             "plan_name": sub[1].name if sub else "Unassigned",
+            "subscription_amount_inr": float(sub[0].amount_inr) if sub else 0.0,
+            "billing_cycle": sub[0].billing_cycle if sub else "annual",
             "subscription_status": sub[0].status if sub else "none",
             "subscription_end": sub[0].end_date.isoformat() if sub else None,
             "logo_url": f"/api/v1/settings/public-logo/{s.id}" if s.logo_key else None,
@@ -313,7 +327,8 @@ def onboard_school(
         plan = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == payload.plan_id).first()
         if plan:
             plan_name = plan.name
-            amt = plan.price_monthly_inr if payload.billing_cycle == "monthly" else plan.price_annual_inr
+            default_amt = plan.price_monthly_inr if payload.billing_cycle == "monthly" else plan.price_annual_inr
+            amt = payload.custom_price_inr if payload.custom_price_inr is not None else default_amt
             db.add(
                 SchoolSubscription(
                     school_id=school.id,
@@ -583,6 +598,121 @@ def create_plan(
     record_audit_log(db, action="platform.plan_created", entity_type="subscription_plan", details={"name": payload.name}, ctx=ctx)
     db.commit()
     return {"id": plan.id, "name": plan.name, "code": plan.code}
+
+
+@router.put("/plans/{plan_id}")
+def update_plan(
+    plan_id: str,
+    payload: SubscriptionPlanUpdateIn,
+    ctx: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    plan = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Subscription plan not found")
+    updates = payload.model_dump(exclude_unset=True)
+    for k, v in updates.items():
+        setattr(plan, k, v)
+    record_audit_log(
+        db,
+        action="platform.plan_updated",
+        entity_type="subscription_plan",
+        entity_id=plan.id,
+        details=updates,
+        ctx=ctx,
+    )
+    db.commit()
+    return {
+        "id": plan.id,
+        "name": plan.name,
+        "price_monthly_inr": float(plan.price_monthly_inr),
+        "price_annual_inr": float(plan.price_annual_inr),
+        "max_students": plan.max_students,
+        "max_staff": plan.max_staff,
+        "max_storage_gb": plan.max_storage_gb,
+        "is_active": plan.is_active,
+    }
+
+
+@router.delete("/plans/{plan_id}")
+def delete_plan(
+    plan_id: str,
+    ctx: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    plan = db.query(SubscriptionPlan).filter(SubscriptionPlan.id == plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    in_use = db.query(SchoolSubscription).filter(SchoolSubscription.plan_id == plan_id).count()
+    if in_use > 0:
+        raise HTTPException(status_code=409, detail="Cannot delete a plan currently assigned to one or more schools")
+    db.delete(plan)
+    record_audit_log(db, action="platform.plan_deleted", entity_type="subscription_plan", entity_id=plan_id, ctx=ctx)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.delete("/schools/{school_id}")
+def permanently_delete_school(
+    school_id: str,
+    ctx: AuthContext = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    """Permanently deletes a school, all tenant-scoped records, and users exclusive to that school."""
+    school = db.query(School).filter(School.id == school_id).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found")
+    school_name = school.name
+    school_code = school.code
+
+    from sqlalchemy import text
+    from app.core.database import Base
+
+    # Collect users who belong ONLY to this school so we can permanently delete them too
+    member_user_ids = [
+        r[0]
+        for r in db.query(UserSchoolMembership.user_id)
+        .filter(UserSchoolMembership.school_id == school_id)
+        .all()
+    ]
+    exclusive_user_ids = []
+    for uid in member_user_ids:
+        u = db.query(User).filter(User.id == uid).first()
+        if not u or u.is_platform_super_admin:
+            continue
+        other_mems = (
+            db.query(UserSchoolMembership)
+            .filter(UserSchoolMembership.user_id == uid, UserSchoolMembership.school_id != school_id)
+            .count()
+        )
+        if other_mems == 0:
+            exclusive_user_ids.append(uid)
+
+    # Delete all tables containing school_id in reverse FK dependency order
+    for table in reversed(Base.metadata.sorted_tables):
+        if table.name == "schools":
+            continue
+        if "school_id" in table.c and table.name != "audit_logs":
+            db.execute(table.delete().where(table.c.school_id == school_id))
+
+    # Delete tokens and exclusive user rows
+    if exclusive_user_ids:
+        db.query(RefreshToken).filter(RefreshToken.user_id.in_(exclusive_user_ids)).delete(synchronize_session=False)
+        from app.models.core import PasswordResetToken
+        db.query(PasswordResetToken).filter(PasswordResetToken.user_id.in_(exclusive_user_ids)).delete(synchronize_session=False)
+        db.query(User).filter(User.id.in_(exclusive_user_ids)).delete(synchronize_session=False)
+
+    db.delete(school)
+    record_audit_log(
+        db,
+        action="platform.school_permanently_deleted",
+        entity_type="school",
+        entity_id=school_id,
+        details={"code": school_code, "name": school_name, "deleted_users": len(exclusive_user_ids)},
+        ctx=ctx,
+    )
+    db.commit()
+    return {"deleted": True, "school_code": school_code, "deleted_users": len(exclusive_user_ids)}
 
 
 @router.post("/schools/{school_id}/subscription", status_code=201)

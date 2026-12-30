@@ -11,7 +11,7 @@ from app.api.v1.fees import get_fee_analytics
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.formatting import format_date_in
-from app.core.permissions import AuthContext, require_school_context
+from app.core.permissions import FEE_AUTHORIZED_ROLES, AuthContext, require_school_context
 from app.models.academics import AcademicCalendarEvent, AcademicYear, SchoolClass, Section
 from app.models.attendance import LeaveRequest, StudentAttendance
 from app.models.core import AuditLog, School, SchoolSetting
@@ -87,9 +87,26 @@ def get_dashboard_overview(
     late_today = sum(1 for a in today_att_rows if a.status == "late")
     on_leave_today = sum(1 for a in today_att_rows if a.status == "on_leave")
 
-    # Fee Analytics (reusing live fee engine)
-    fee_analytics = get_fee_analytics(academic_year_id=ay.id if ay else None, period_mode=period_mode, ctx=ctx, db=db)
-    fee_summary = fee_analytics["summary"]
+    # Fee Analytics — STRICTLY restricted to Platform Super Admin, School Admin, and Accountant
+    can_view_fees = ctx.role in FEE_AUTHORIZED_ROLES
+    if can_view_fees:
+        fee_analytics = get_fee_analytics(academic_year_id=ay.id if ay else None, period_mode=period_mode, ctx=ctx, db=db)
+        fee_summary = fee_analytics["summary"]
+    else:
+        fee_analytics = {
+            "collection_vs_outstanding": [],
+            "monthly_collection": [],
+            "class_wise_collection": [],
+            "payment_mode_distribution": [],
+        }
+        fee_summary = {
+            "total_expected": 0.0,
+            "total_collected": 0.0,
+            "total_outstanding": 0.0,
+            "collection_percentage": 0.0,
+            "today_collection": 0.0,
+            "this_month_collection": 0.0,
+        }
 
     # Chart 3: Attendance Analytics (last 30 days)
     cutoff_30 = today - timedelta(days=30)
@@ -240,6 +257,7 @@ def get_dashboard_overview(
     )
 
     return {
+        "can_view_fees": can_view_fees,
         "meta": {
             "school_name": school.name if school else "",
             "board_type": school.board_type if school else "",
@@ -257,23 +275,23 @@ def get_dashboard_overview(
             "late_today": late_today,
             "on_leave_today": on_leave_today,
             "attendance_rate_today": round(present_today / len(today_att_rows) * 100, 1) if today_att_rows else 0.0,
-            "total_fees_expected": fee_summary["total_expected"],
-            "fees_collected": fee_summary["total_collected"],
-            "fees_outstanding": fee_summary["total_outstanding"],
-            "fee_collection_percent": fee_summary["collection_percentage"],
-            "today_collection": fee_summary["today_collection"],
-            "this_month_collection": fee_summary["this_month_collection"],
+            "total_fees_expected": fee_summary["total_expected"] if can_view_fees else None,
+            "fees_collected": fee_summary["total_collected"] if can_view_fees else None,
+            "fees_outstanding": fee_summary["total_outstanding"] if can_view_fees else None,
+            "fee_collection_percent": fee_summary["collection_percentage"] if can_view_fees else None,
+            "today_collection": fee_summary["today_collection"] if can_view_fees else None,
+            "this_month_collection": fee_summary["this_month_collection"] if can_view_fees else None,
         },
         "charts": {
-            "fee_collection_vs_outstanding": fee_analytics["collection_vs_outstanding"],
-            "monthly_fee_collection": fee_analytics["monthly_collection"],
-            "class_wise_fee_collection": fee_analytics["class_wise_collection"],
+            "fee_collection_vs_outstanding": fee_analytics["collection_vs_outstanding"] if can_view_fees else [],
+            "monthly_fee_collection": fee_analytics["monthly_collection"] if can_view_fees else [],
+            "class_wise_fee_collection": fee_analytics["class_wise_collection"] if can_view_fees else [],
             "attendance_analytics": attendance_chart,
             "student_strength": student_strength_chart,
             "exam_performance": exam_analytics["by_class_subject"],
             "exam_subjects": exam_analytics.get("subjects", []),
             "admission_trends": admission_trends_chart,
-            "payment_mode_distribution": fee_analytics["payment_mode_distribution"],
+            "payment_mode_distribution": fee_analytics["payment_mode_distribution"] if can_view_fees else [],
         },
         "widgets": {
             "recent_transactions": [
@@ -286,7 +304,7 @@ def get_dashboard_overview(
                     "date": format_date_in(p.payment_date),
                 }
                 for p in recent_txns
-            ],
+            ] if can_view_fees else [],
             "recent_admissions": [
                 {
                     "id": s.id,
@@ -298,7 +316,7 @@ def get_dashboard_overview(
                 for s in recent_admissions
             ],
             "low_attendance_students": low_attendance[:6],
-            "fee_defaulters": fee_defaulters,
+            "fee_defaulters": fee_defaulters if can_view_fees else [],
             "upcoming_examinations": [
                 {"id": e.id, "name": e.name, "start_date": format_date_in(e.start_date), "end_date": format_date_in(e.end_date), "status": e.status}
                 for e in upcoming_exams
@@ -351,16 +369,9 @@ def global_search(
         .filter(FeePayment.school_id == ctx.school_id, FeePayment.receipt_number.ilike(like))
         .limit(6)
         .all()
-    )
-    books = (
-        db.query(Book)
-        .filter(Book.school_id == ctx.school_id, (Book.title.ilike(like)) | (Book.author.ilike(like)))
-        .limit(5)
-        .all()
-    )
+    ) if ctx.role in FEE_AUTHORIZED_ROLES else []
     return {
         "students": [{"id": s.id, "label": f"{s.full_name} ({s.admission_number})", "path": f"/students/{s.id}"} for s in students],
         "teachers": [{"id": t.id, "label": f"{t.full_name} ({t.employee_code})", "path": "/teachers"} for t in teachers],
         "receipts": [{"id": r.id, "label": f"{r.receipt_number} — ₹{float(r.amount):,.2f}", "path": f"/fees?receipt={r.id}"} for r in receipts],
-        "books": [{"id": b.id, "label": f"{b.title} by {b.author}", "path": "/library"} for b in books],
     }

@@ -63,7 +63,7 @@ class TimetableEntryIn(BaseModel):
     academic_year_id: str
     class_id: str
     section_id: str
-    day_of_week: int  # 1..6
+    day_of_week: int  # 1=Mon .. 7=Sun
     period_id: str
     subject_id: str
     teacher_id: str
@@ -81,10 +81,50 @@ def list_periods(ctx: AuthContext = Depends(require_school_context), db: Session
 
 @router.post("/timetable/periods", status_code=201)
 def create_period(payload: PeriodConfigIn, ctx: AuthContext = Depends(require_permission("timetable.write")), db: Session = Depends(get_db)):
+    exists = db.query(PeriodConfig).filter(
+        PeriodConfig.school_id == ctx.school_id,
+        PeriodConfig.period_number == payload.period_number,
+    ).first()
+    if exists:
+        raise HTTPException(status_code=409, detail=f"Period order #{payload.period_number} already exists")
     obj = PeriodConfig(school_id=ctx.school_id, **payload.model_dump())
     db.add(obj)
     db.commit()
     return {"id": obj.id, "name": obj.name}
+
+
+@router.put("/timetable/periods/{period_id}")
+def update_period(
+    period_id: str,
+    payload: PeriodConfigIn,
+    ctx: AuthContext = Depends(require_permission("timetable.write")),
+    db: Session = Depends(get_db),
+):
+    obj = db.query(PeriodConfig).filter(PeriodConfig.id == period_id, PeriodConfig.school_id == ctx.school_id).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Period not found")
+    for k, v in payload.model_dump().items():
+        setattr(obj, k, v)
+    db.commit()
+    return {"id": obj.id, "name": obj.name}
+
+
+@router.delete("/timetable/periods/{period_id}")
+def delete_period(
+    period_id: str,
+    ctx: AuthContext = Depends(require_permission("timetable.write")),
+    db: Session = Depends(get_db),
+):
+    obj = db.query(PeriodConfig).filter(PeriodConfig.id == period_id, PeriodConfig.school_id == ctx.school_id).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Period not found")
+    db.query(TimetableEntry).filter(
+        TimetableEntry.school_id == ctx.school_id,
+        TimetableEntry.period_id == period_id,
+    ).delete(synchronize_session=False)
+    db.delete(obj)
+    db.commit()
+    return {"deleted": True}
 
 
 @router.get("/timetable/entries")

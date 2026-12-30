@@ -17,6 +17,9 @@ import {
   Save,
   ArrowRight,
   ArrowLeft,
+  Trash2,
+  Edit3,
+  Tag,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useToast } from '../../context/ToastContext';
@@ -32,6 +35,7 @@ import {
   Tabs,
   btnPrimary,
   btnSecondary,
+  btnDanger,
   inputCls,
 } from '../../components/ui/Primitives';
 
@@ -70,12 +74,18 @@ export default function PlatformAdminPage() {
     academic_year_end: '2027-03-31',
     plan_id: '',
     billing_cycle: 'annual',
+    custom_price_inr: '',
     subscription_status: 'active',
     admin_full_name: '',
     admin_email: '',
     admin_phone: '',
     admin_password: '',
   });
+
+  // Pricing Plan Create/Edit & School Custom Pricing & Permanent Delete Modals
+  const [planModal, setPlanModal] = useState(null); // null | { mode: 'create'|'edit', ... }
+  const [schoolPricingModal, setSchoolPricingModal] = useState(null);
+  const [deleteSchoolTarget, setDeleteSchoolTarget] = useState(null);
 
   // Activity & Reset Credentials modals
   const [activityModal, setActivityModal] = useState(null);
@@ -123,6 +133,7 @@ export default function PlatformAdminPage() {
         email: form.email.trim() || null,
         admin_email: form.admin_email.trim() || null,
         admin_password: form.admin_password.trim() || null,
+        custom_price_inr: form.custom_price_inr !== '' ? Number(form.custom_price_inr) : null,
       };
       const res = await api.post('/platform/schools', payload);
       toast.success(`School "${res.name}" onboarded! Admin ID: ${res.admin_credentials.login_id}`);
@@ -142,9 +153,66 @@ export default function PlatformAdminPage() {
       name: '', code: '', board_type: 'CBSE', affiliation_no: '', udise_code: '', address: '',
       city: '', state: '', pincode: '', phone: '', email: '', principal_name: '',
       academic_year_name: '2026-27', academic_year_start: '2026-04-01', academic_year_end: '2027-03-31',
-      plan_id: plans[0]?.id || '', billing_cycle: 'annual', subscription_status: 'active',
+      plan_id: plans[0]?.id || '', billing_cycle: 'annual', custom_price_inr: '', subscription_status: 'active',
       admin_full_name: '', admin_email: '', admin_phone: '', admin_password: '',
     });
+  };
+
+  const handleSavePlan = async (e) => {
+    e.preventDefault();
+    try {
+      const body = {
+        name: planModal.name,
+        code: planModal.code,
+        price_monthly_inr: Number(planModal.price_monthly_inr || 0),
+        price_annual_inr: Number(planModal.price_annual_inr || 0),
+        max_students: Number(planModal.max_students || 500),
+        max_staff: Number(planModal.max_staff || 100),
+        max_storage_gb: Number(planModal.max_storage_gb || 10),
+      };
+      if (planModal.mode === 'create') {
+        await api.post('/platform/plans', body);
+        toast.success('New service pricing plan created');
+      } else {
+        await api.put(`/platform/plans/${planModal.id}`, body);
+        toast.success('Service pricing plan updated');
+      }
+      setPlanModal(null);
+      loadAll();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  const handleSaveSchoolPricing = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post(`/platform/schools/${schoolPricingModal.school_id}/subscription`, {
+        plan_id: schoolPricingModal.plan_id,
+        billing_cycle: schoolPricingModal.billing_cycle,
+        amount_inr: Number(schoolPricingModal.amount_inr || 0),
+        start_date: schoolPricingModal.start_date,
+        end_date: schoolPricingModal.end_date,
+        status: schoolPricingModal.status,
+      });
+      toast.success(`Pricing updated for ${schoolPricingModal.school_name}`);
+      setSchoolPricingModal(null);
+      loadAll();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  const handlePermanentDeleteSchool = async () => {
+    if (!deleteSchoolTarget) return;
+    try {
+      const res = await api.del(`/platform/schools/${deleteSchoolTarget.id}`);
+      toast.success(`School "${deleteSchoolTarget.name}" and ${res.deleted_users} user account(s) permanently deleted.`);
+      setDeleteSchoolTarget(null);
+      loadAll();
+    } catch (err) {
+      toast.error(err.message);
+    }
   };
 
   const handleStatusChange = async (school, nextStatus) => {
@@ -209,6 +277,7 @@ export default function PlatformAdminPage() {
   const groupedCatalog = useMemo(() => {
     const g = {};
     (rbacData?.catalog || []).forEach((item) => {
+      if (['Library', 'Transport', 'Inventory'].includes(item.module)) return;
       g[item.module] = g[item.module] || [];
       g[item.module].push(item);
     });
@@ -292,10 +361,10 @@ export default function PlatformAdminPage() {
               { header: 'Users', accessor: 'users_count', align: 'right', sortable: true },
               { header: 'Students', accessor: 'students_count', align: 'right', sortable: true },
               {
-                header: 'Subscription',
+                header: 'Subscription & Price',
                 render: (r) => (
                   <div className="text-xs">
-                    <p className="font-medium">{r.plan_name}</p>
+                    <p className="font-medium">{r.plan_name} · <span className="tabular-nums text-emerald-700 dark:text-emerald-400">{formatINR(r.subscription_amount_inr || 0)}</span></p>
                     <StatusBadge status={r.subscription_status || 'none'} />
                   </div>
                 ),
@@ -319,11 +388,34 @@ export default function PlatformAdminPage() {
                 header: 'Actions',
                 render: (r) => (
                   <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        const todayStr = new Date().toISOString().slice(0, 10);
+                        const nextYr = new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10);
+                        setSchoolPricingModal({
+                          school_id: r.id,
+                          school_name: r.name,
+                          plan_id: r.plan_id || plans[0]?.id || '',
+                          billing_cycle: r.billing_cycle || 'annual',
+                          amount_inr: String(r.subscription_amount_inr || plans[0]?.price_annual_inr || 49999),
+                          start_date: todayStr,
+                          end_date: r.subscription_end || nextYr,
+                          status: r.subscription_status === 'none' ? 'active' : r.subscription_status,
+                        });
+                      }}
+                      className="rounded border border-slate-200 dark:border-slate-700 p-1 text-slate-600 hover:text-emerald-700"
+                      title="Set Custom Pricing / Plan"
+                    >
+                      <Tag className="h-3.5 w-3.5" />
+                    </button>
                     <button onClick={() => openActivity(r)} className="rounded border border-slate-200 dark:border-slate-700 p-1 text-slate-600 hover:text-brand-700" title="View School Usage & Activity">
                       <Eye className="h-3.5 w-3.5" />
                     </button>
                     <button onClick={() => handleResetAdmin(r)} className="rounded border border-slate-200 dark:border-slate-700 p-1 text-slate-600 hover:text-amber-600" title="Reset School Admin Credentials">
                       <KeyRound className="h-3.5 w-3.5" />
+                    </button>
+                    <button onClick={() => setDeleteSchoolTarget(r)} className="rounded border border-red-200 dark:border-red-900 p-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40" title="Permanently Delete School & Accounts">
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ),
@@ -334,21 +426,44 @@ export default function PlatformAdminPage() {
       )}
 
       {tab === 'plans' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {plans.map((p) => (
-            <Card key={p.id} title={p.name} subtitle={`Code: ${p.code}`}>
-              <p className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                {formatINR(p.price_annual_inr)} <span className="text-xs font-normal text-slate-500">/ year</span>
-              </p>
-              <p className="text-xs text-slate-500 mt-1">Monthly: {formatINR(p.price_monthly_inr)}</p>
-              <ul className="mt-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-                <li>• Up to {p.max_students.toLocaleString('en-IN')} Students</li>
-                <li>• Up to {p.max_staff} Staff Accounts</li>
-                <li>• {p.max_storage_gb} GB Private S3 Document Storage</li>
-                <li>• White-label Logo &amp; Printable Fee Receipts</li>
-              </ul>
-            </Card>
-          ))}
+        <div className="space-y-4">
+          <div className="flex justify-between items-center">
+            <p className="text-xs text-slate-500">Set your SaaS pricing tiers (₹ monthly / annual) or create custom plans for Indian schools.</p>
+            <button
+              onClick={() => setPlanModal({ mode: 'create', name: '', code: '', price_monthly_inr: 4999, price_annual_inr: 49999, max_students: 500, max_staff: 80, max_storage_gb: 10 })}
+              className={btnPrimary}
+            >
+              <Plus className="h-4 w-4" /> Create Pricing Plan
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {plans.map((p) => (
+              <Card
+                key={p.id}
+                title={p.name}
+                subtitle={`Code: ${p.code}`}
+                action={
+                  <button
+                    onClick={() => setPlanModal({ mode: 'edit', ...p })}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-brand-700 hover:underline dark:text-brand-400"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" /> Edit Price
+                  </button>
+                }
+              >
+                <p className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                  {formatINR(p.price_annual_inr)} <span className="text-xs font-normal text-slate-500">/ year</span>
+                </p>
+                <p className="text-xs text-slate-500 mt-1">Monthly: {formatINR(p.price_monthly_inr)}</p>
+                <ul className="mt-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
+                  <li>• Up to {p.max_students.toLocaleString('en-IN')} Students</li>
+                  <li>• Up to {p.max_staff} Staff Accounts</li>
+                  <li>• {p.max_storage_gb} GB Private S3 Document Storage</li>
+                  <li>• White-label Logo &amp; Printable Fee Receipts</li>
+                </ul>
+              </Card>
+            ))}
+          </div>
         </div>
       )}
 
@@ -512,6 +627,10 @@ export default function PlatformAdminPage() {
                   <option value="active">Active</option><option value="trial">Trial</option>
                 </select>
               </div>
+              <div className="sm:col-span-2">
+                <label className="text-xs font-medium block mb-1">Custom Negotiated Price (₹) <span className="text-slate-400">(optional — leave blank to use selected plan price)</span></label>
+                <input type="number" min="0" value={form.custom_price_inr} onChange={(e) => setForm({ ...form, custom_price_inr: e.target.value })} className={inputCls} placeholder="e.g. 75000" />
+              </div>
             </div>
           )}
 
@@ -634,6 +753,89 @@ export default function PlatformAdminPage() {
             <button type="submit" className={btnPrimary}>Publish</button>
           </div>
         </form>
+      </Modal>
+
+      {/* CREATE / EDIT SERVICE PRICING PLAN MODAL */}
+      <Modal open={!!planModal} onClose={() => setPlanModal(null)} title={planModal?.mode === 'edit' ? `Edit Pricing — ${planModal.name}` : 'Create Service Pricing Plan'}>
+        {planModal && (
+          <form onSubmit={handleSavePlan} className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className="text-xs font-medium block mb-1">Plan Name *</label><input required value={planModal.name} onChange={(e) => setPlanModal({ ...planModal, name: e.target.value })} className={inputCls} /></div>
+              <div><label className="text-xs font-medium block mb-1">Plan Code *</label><input required disabled={planModal.mode === 'edit'} value={planModal.code} onChange={(e) => setPlanModal({ ...planModal, code: e.target.value.toUpperCase() })} className={inputCls} placeholder="STANDARD" /></div>
+              <div><label className="text-xs font-medium block mb-1">Monthly Price (₹) *</label><input type="number" min="0" required value={planModal.price_monthly_inr} onChange={(e) => setPlanModal({ ...planModal, price_monthly_inr: e.target.value })} className={inputCls} /></div>
+              <div><label className="text-xs font-medium block mb-1">Annual Price (₹) *</label><input type="number" min="0" required value={planModal.price_annual_inr} onChange={(e) => setPlanModal({ ...planModal, price_annual_inr: e.target.value })} className={inputCls} /></div>
+              <div><label className="text-xs font-medium block mb-1">Max Students</label><input type="number" min="1" value={planModal.max_students} onChange={(e) => setPlanModal({ ...planModal, max_students: e.target.value })} className={inputCls} /></div>
+              <div><label className="text-xs font-medium block mb-1">Max Staff</label><input type="number" min="1" value={planModal.max_staff} onChange={(e) => setPlanModal({ ...planModal, max_staff: e.target.value })} className={inputCls} /></div>
+            </div>
+            <div><label className="text-xs font-medium block mb-1">Storage Quota (GB)</label><input type="number" min="1" value={planModal.max_storage_gb} onChange={(e) => setPlanModal({ ...planModal, max_storage_gb: e.target.value })} className={inputCls} /></div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPlanModal(null)} className={btnSecondary}>Cancel</button>
+              <button type="submit" className={btnPrimary}>Save Pricing</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* SET CUSTOM SCHOOL PRICING / PLAN MODAL */}
+      <Modal open={!!schoolPricingModal} onClose={() => setSchoolPricingModal(null)} title={`Set Service Pricing — ${schoolPricingModal?.school_name || ''}`}>
+        {schoolPricingModal && (
+          <form onSubmit={handleSaveSchoolPricing} className="space-y-3">
+            <div>
+              <label className="text-xs font-medium block mb-1">Subscription Plan</label>
+              <select
+                value={schoolPricingModal.plan_id}
+                onChange={(e) => {
+                  const p = plans.find((x) => x.id === e.target.value);
+                  setSchoolPricingModal((s) => ({
+                    ...s,
+                    plan_id: e.target.value,
+                    amount_inr: p ? String(s.billing_cycle === 'monthly' ? p.price_monthly_inr : p.price_annual_inr) : s.amount_inr,
+                  }));
+                }}
+                className={inputCls}
+              >
+                {plans.map((p) => <option key={p.id} value={p.id}>{p.name} ({formatINR(p.price_annual_inr)}/yr)</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium block mb-1">Billing Cycle</label>
+                <select value={schoolPricingModal.billing_cycle} onChange={(e) => setSchoolPricingModal({ ...schoolPricingModal, billing_cycle: e.target.value })} className={inputCls}>
+                  <option value="annual">Annual</option><option value="monthly">Monthly</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium block mb-1">Price Charged to School (₹) *</label>
+                <input type="number" min="0" required value={schoolPricingModal.amount_inr} onChange={(e) => setSchoolPricingModal({ ...schoolPricingModal, amount_inr: e.target.value })} className={inputCls} />
+              </div>
+              <div><label className="text-xs font-medium block mb-1">Start Date</label><input type="date" required value={schoolPricingModal.start_date} onChange={(e) => setSchoolPricingModal({ ...schoolPricingModal, start_date: e.target.value })} className={inputCls} /></div>
+              <div><label className="text-xs font-medium block mb-1">Renewal / End Date</label><input type="date" required value={schoolPricingModal.end_date} onChange={(e) => setSchoolPricingModal({ ...schoolPricingModal, end_date: e.target.value })} className={inputCls} /></div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setSchoolPricingModal(null)} className={btnSecondary}>Cancel</button>
+              <button type="submit" className={btnPrimary}>Save School Pricing</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* PERMANENT DELETE SCHOOL CONFIRMATION */}
+      <Modal open={!!deleteSchoolTarget} onClose={() => setDeleteSchoolTarget(null)} title="Permanently Delete School?">
+        {deleteSchoolTarget && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-700 dark:text-slate-300">
+              Are you sure you want to <strong>permanently delete</strong>{' '}
+              <span className="font-semibold text-red-600">{deleteSchoolTarget.name} ({deleteSchoolTarget.code})</span>?
+            </p>
+            <p className="text-xs text-slate-500">
+              This removes all students, fees, attendance, timetables, and school-exclusive user accounts from the database and cannot be undone. (To temporarily pause access without losing data, use the Status dropdown to Suspend instead.)
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeleteSchoolTarget(null)} className={btnSecondary}>Cancel</button>
+              <button type="button" onClick={handlePermanentDeleteSchool} className={btnDanger}><Trash2 className="h-4 w-4" /> Permanently Delete</button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

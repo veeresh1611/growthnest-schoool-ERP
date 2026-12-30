@@ -83,7 +83,7 @@ export default function MainDashboardPage() {
 
   if (loading || !data) return <LoadingSpinner label="Computing real-time school analytics..." />;
 
-  const { meta, kpis, charts, widgets } = data;
+  const { meta, kpis, charts, widgets, can_view_fees } = data;
 
   const quickActions = [
     { label: 'Add Student', icon: Plus, path: '/students?action=new', perm: 'students.write' },
@@ -131,7 +131,7 @@ export default function MainDashboardPage() {
         </div>
       </div>
 
-      {/* 8 Clickable KPI Stat Cards */}
+      {/* KPI Stat Cards (Fee cards strictly restricted to Super Admin, School Admin & Accountant) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           label="Total Active Students"
@@ -173,107 +173,113 @@ export default function MainDashboardPage() {
           accent="red"
           onClick={() => navigate('/attendance')}
         />
-        <StatCard
-          label="Total Fees Expected"
-          value={formatINR(kpis.total_fees_expected)}
-          subtext="Net billed after concessions"
-          icon={IndianRupee}
-          accent="navy"
-          onClick={() => navigate('/fees')}
-        />
-        <StatCard
-          label="Fees Collected"
-          value={formatINR(kpis.fees_collected)}
-          subtext={`${kpis.fee_collection_percent}% collected · Today ${formatINR(kpis.today_collection)}`}
-          icon={Wallet}
-          accent="emerald"
-          onClick={() => navigate('/fees?tab=payments')}
-        />
-        <StatCard
-          label="Fees Outstanding"
-          value={formatINR(kpis.fees_outstanding)}
-          subtext={`This month: ${formatINR(kpis.this_month_collection)}`}
-          icon={AlertTriangle}
-          accent="amber"
-          onClick={() => navigate('/fees?tab=defaulters')}
-        />
+        {can_view_fees && (
+          <>
+            <StatCard
+              label="Total Fees Expected"
+              value={formatINR(kpis.total_fees_expected)}
+              subtext="Net billed after concessions"
+              icon={IndianRupee}
+              accent="navy"
+              onClick={() => navigate('/fees')}
+            />
+            <StatCard
+              label="Fees Collected"
+              value={formatINR(kpis.fees_collected)}
+              subtext={`${kpis.fee_collection_percent}% collected · Today ${formatINR(kpis.today_collection)}`}
+              icon={Wallet}
+              accent="emerald"
+              onClick={() => navigate('/fees?tab=payments')}
+            />
+            <StatCard
+              label="Fees Outstanding"
+              value={formatINR(kpis.fees_outstanding)}
+              subtext={`This month: ${formatINR(kpis.this_month_collection)}`}
+              icon={AlertTriangle}
+              accent="amber"
+              onClick={() => navigate('/fees?tab=defaulters')}
+            />
+          </>
+        )}
       </div>
 
-      {/* ROW 1 OF CHARTS: Chart 1 (Fee Doughnut) + Chart 2 (Monthly Collection Bar) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <Card
-          className="lg:col-span-5"
-          title="Fee Collection vs Outstanding"
-          subtitle={`Expected: ${formatINR(kpis.total_fees_expected)}`}
-        >
-          {kpis.total_fees_expected > 0 ? (
-            <div className="relative h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={charts.fee_collection_vs_outstanding}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="48%"
-                    innerRadius={70}
-                    outerRadius={98}
-                    paddingAngle={3}
-                  >
-                    {charts.fee_collection_vs_outstanding.map((_, idx) => (
-                      <Cell key={idx} fill={FEE_COLORS[idx % FEE_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(val) => formatINR(val)} />
-                  <Legend verticalAlign="bottom" height={30} />
-                </PieChart>
-              </ResponsiveContainer>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-7">
-                <span className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                  {kpis.fee_collection_percent}%
-                </span>
-                <span className="text-[11px] text-slate-500">Collected</span>
+      {/* ROW 1 OF CHARTS: Fee Analytics (Only visible to Super Admin, School Admin & Accountant) */}
+      {can_view_fees && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <Card
+            className="lg:col-span-5"
+            title="Fee Collection vs Outstanding"
+            subtitle={`Expected: ${formatINR(kpis.total_fees_expected)}`}
+          >
+            {kpis.total_fees_expected > 0 ? (
+              <div className="relative h-72">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={charts.fee_collection_vs_outstanding}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="48%"
+                      innerRadius={70}
+                      outerRadius={98}
+                      paddingAngle={3}
+                    >
+                      {charts.fee_collection_vs_outstanding.map((_, idx) => (
+                        <Cell key={idx} fill={FEE_COLORS[idx % FEE_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(val) => formatINR(val)} />
+                    <Legend verticalAlign="bottom" height={30} />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-7">
+                  <span className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                    {kpis.fee_collection_percent}%
+                  </span>
+                  <span className="text-[11px] text-slate-500">Collected</span>
+                </div>
               </div>
+            ) : (
+              <EmptyState title="No fee data yet" description="Assign fee structures to students to track collection." />
+            )}
+          </Card>
+
+          <Card
+            className="lg:col-span-7"
+            title="Monthly Fee Collection vs Due"
+            subtitle={periodMode === 'academic_year' ? 'Indian Academic Year (Apr – Mar)' : 'Calendar Year (Jan – Dec)'}
+            action={
+              <select
+                value={periodMode}
+                onChange={(e) => setPeriodMode(e.target.value)}
+                className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
+              >
+                <option value="academic_year">Academic Year (Apr–Mar)</option>
+                <option value="calendar_year">Calendar Year (Jan–Dec)</option>
+              </select>
+            }
+          >
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={charts.monthly_fee_collection}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}k`} />
+                  <Tooltip formatter={(val) => formatINR(val)} />
+                  <Legend />
+                  <Bar dataKey="collected" name="Collected (₹)" fill="#0E6B47" radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="due" name="Avg Monthly Target (₹)" fill="#CBD5E1" radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
-          ) : (
-            <EmptyState title="No fee data yet" description="Assign fee structures to students to track collection." />
-          )}
-        </Card>
+          </Card>
+        </div>
+      )}
 
-        <Card
-          className="lg:col-span-7"
-          title="Monthly Fee Collection vs Due"
-          subtitle={periodMode === 'academic_year' ? 'Indian Academic Year (Apr – Mar)' : 'Calendar Year (Jan – Dec)'}
-          action={
-            <select
-              value={periodMode}
-              onChange={(e) => setPeriodMode(e.target.value)}
-              className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
-            >
-              <option value="academic_year">Academic Year (Apr–Mar)</option>
-              <option value="calendar_year">Calendar Year (Jan–Dec)</option>
-            </select>
-          }
-        >
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={charts.monthly_fee_collection}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}k`} />
-                <Tooltip formatter={(val) => formatINR(val)} />
-                <Legend />
-                <Bar dataKey="collected" name="Collected (₹)" fill="#0E6B47" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="due" name="Avg Monthly Target (₹)" fill="#CBD5E1" radius={[3, 3, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-      </div>
-
-      {/* ROW 2 OF CHARTS: Chart 3 (Attendance Doughnut) + Chart 4 (Student Strength) + Chart 7 (Payment Mode Pie) */}
+      {/* ROW 2 OF CHARTS: Attendance + Student Strength (+ Payment Mode for Fee-Authorized Roles) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <Card className="lg:col-span-4" title="Attendance Analytics (30 Days)" subtitle="Present, Absent, Late & Leave distribution">
+        <Card className={can_view_fees ? 'lg:col-span-4' : 'lg:col-span-6'} title="Attendance Analytics (30 Days)" subtitle="Present, Absent, Late & Leave distribution">
           {charts.attendance_analytics.length > 0 ? (
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
@@ -293,7 +299,7 @@ export default function MainDashboardPage() {
           )}
         </Card>
 
-        <Card className="lg:col-span-4" title="Student Strength by Class" subtitle="Active enrolled students per class">
+        <Card className={can_view_fees ? 'lg:col-span-4' : 'lg:col-span-6'} title="Student Strength by Class" subtitle="Active enrolled students per class">
           {charts.student_strength.length > 0 ? (
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
@@ -311,25 +317,27 @@ export default function MainDashboardPage() {
           )}
         </Card>
 
-        <Card className="lg:col-span-4" title="Payment Mode Distribution" subtitle="Cash, UPI, Bank Transfer & Online">
-          {charts.payment_mode_distribution.length > 0 ? (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={charts.payment_mode_distribution} dataKey="value" nameKey="name" cx="50%" cy="46%" outerRadius={80}>
-                    {charts.payment_mode_distribution.map((_, idx) => (
-                      <Cell key={idx} fill={MODE_COLORS[idx % MODE_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(val) => formatINR(val)} />
-                  <Legend verticalAlign="bottom" height={28} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <EmptyState title="No fee payments yet" />
-          )}
-        </Card>
+        {can_view_fees && (
+          <Card className="lg:col-span-4" title="Payment Mode Distribution" subtitle="Cash, UPI, Bank Transfer & Online">
+            {charts.payment_mode_distribution.length > 0 ? (
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={charts.payment_mode_distribution} dataKey="value" nameKey="name" cx="50%" cy="46%" outerRadius={80}>
+                      {charts.payment_mode_distribution.map((_, idx) => (
+                        <Cell key={idx} fill={MODE_COLORS[idx % MODE_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(val) => formatINR(val)} />
+                    <Legend verticalAlign="bottom" height={28} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <EmptyState title="No fee payments yet" />
+            )}
+          </Card>
+        )}
       </div>
 
       {/* ROW 3 OF CHARTS: Chart 5 (Exam Performance Grouped Bar) + Chart 6 (Admission Trends Line) */}
@@ -372,65 +380,68 @@ export default function MainDashboardPage() {
 
       {/* OPERATIONAL TABLES & ALERTS */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Recent Fee Transactions */}
-        <Card
-          className="lg:col-span-6"
-          title="Recent Fee Transactions"
-          subtitle="Click receipt to view/print branded copy"
-          action={<button onClick={() => navigate('/fees?tab=payments')} className="text-xs font-medium text-brand-700 hover:underline">View All</button>}
-          noPadding
-        >
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {widgets.recent_transactions.length === 0 ? (
-              <EmptyState title="No recent transactions" />
-            ) : (
-              widgets.recent_transactions.map((t) => (
-                <div key={t.id} className="flex items-center justify-between px-5 py-3 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <div>
-                    <p className="font-medium text-slate-900 dark:text-white">{t.student_name}</p>
-                    <p className="text-xs text-slate-500 tabular-nums">{t.receipt_number} · {t.date} · {t.payment_mode.toUpperCase()}</p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">{formatINR(t.amount)}</span>
-                    {hasPermission('fees.read') && (
-                      <button onClick={() => openReceipt(t.id)} className="text-slate-400 hover:text-brand-700" title="Print / View Receipt">
-                        <Receipt className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
+        {/* Recent Fee Transactions & Defaulters (Fee-Authorized Roles Only) */}
+        {can_view_fees && (
+          <>
+            <Card
+              className="lg:col-span-6"
+              title="Recent Fee Transactions"
+              subtitle="Click receipt to view/print branded copy"
+              action={<button onClick={() => navigate('/fees?tab=payments')} className="text-xs font-medium text-brand-700 hover:underline">View All</button>}
+              noPadding
+            >
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {widgets.recent_transactions.length === 0 ? (
+                  <EmptyState title="No recent transactions" />
+                ) : (
+                  widgets.recent_transactions.map((t) => (
+                    <div key={t.id} className="flex items-center justify-between px-5 py-3 text-sm hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <div>
+                        <p className="font-medium text-slate-900 dark:text-white">{t.student_name}</p>
+                        <p className="text-xs text-slate-500 tabular-nums">{t.receipt_number} · {t.date} · {t.payment_mode.toUpperCase()}</p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">{formatINR(t.amount)}</span>
+                        {hasPermission('fees.read') && (
+                          <button onClick={() => openReceipt(t.id)} className="text-slate-400 hover:text-brand-700" title="Print / View Receipt">
+                            <Receipt className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </Card>
 
-        {/* Fee Defaulters */}
-        <Card
-          className="lg:col-span-6"
-          title="Outstanding Fee Defaulters"
-          subtitle="Highest unpaid balances"
-          action={<button onClick={() => navigate('/fees?tab=defaulters')} className="text-xs font-medium text-brand-700 hover:underline">Manage</button>}
-          noPadding
-        >
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {widgets.fee_defaulters.length === 0 ? (
-              <EmptyState title="No fee defaulters" description="All student accounts are settled." />
-            ) : (
-              widgets.fee_defaulters.slice(0, 6).map((d) => (
-                <div key={d.account_id} className="flex items-center justify-between px-5 py-3 text-sm">
-                  <div>
-                    <p className="font-medium text-slate-900 dark:text-white">{d.student_name} <span className="text-xs text-slate-400">({d.class_section})</span></p>
-                    <p className="text-xs text-slate-500">{d.admission_number} · {d.parent_phone}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-semibold text-red-600 dark:text-red-400 tabular-nums">{formatINR(d.balance_amount)}</p>
-                    <p className="text-[11px] text-slate-500">{d.days_overdue > 0 ? `${d.days_overdue} days overdue` : `Due ${d.due_date}`}</p>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </Card>
+            <Card
+              className="lg:col-span-6"
+              title="Outstanding Fee Defaulters"
+              subtitle="Highest unpaid balances"
+              action={<button onClick={() => navigate('/fees?tab=defaulters')} className="text-xs font-medium text-brand-700 hover:underline">Manage</button>}
+              noPadding
+            >
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {widgets.fee_defaulters.length === 0 ? (
+                  <EmptyState title="No fee defaulters" description="All student accounts are settled." />
+                ) : (
+                  widgets.fee_defaulters.slice(0, 6).map((d) => (
+                    <div key={d.account_id} className="flex items-center justify-between px-5 py-3 text-sm">
+                      <div>
+                        <p className="font-medium text-slate-900 dark:text-white">{d.student_name} <span className="text-xs text-slate-400">({d.class_section})</span></p>
+                        <p className="text-xs text-slate-500">{d.admission_number} · {d.parent_phone}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-semibold text-red-600 dark:text-red-400 tabular-nums">{formatINR(d.balance_amount)}</p>
+                        <p className="text-[11px] text-slate-500">{d.days_overdue > 0 ? `${d.days_overdue} days overdue` : `Due ${d.due_date}`}</p>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </Card>
+          </>
+        )}
 
         {/* Low Attendance + Recent Admissions */}
         <Card className="lg:col-span-4" title="Low Attendance Alerts" subtitle="Below minimum school threshold">

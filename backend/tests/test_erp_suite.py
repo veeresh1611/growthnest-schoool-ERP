@@ -405,15 +405,14 @@ def test_student_portal_fee_policy_and_bulk_csv_import():
     stu = login_as("student@sunrise.edu.in")
     s_hdrs = auth_headers(stu["access_token"])
 
-    # Toggle student_portal_show_fees = False -> student portal must hide fees
-    client.put("/api/v1/settings/configuration", json={"student_portal_show_fees": False}, headers=a_hdrs)
+    # Strict fee privacy: Student portal NEVER exposes fee details (only Super Admin, School Admin & Accountant)
     ov_hidden = client.get("/api/v1/portal/student/me/overview", headers=s_hdrs).json()
     assert ov_hidden["fees"] is None
 
-    # Restore student_portal_show_fees = True -> student portal shows fees again
+    # Even if configuration flag is toggled, student portal must keep fees hidden
     client.put("/api/v1/settings/configuration", json={"student_portal_show_fees": True}, headers=a_hdrs)
-    ov_shown = client.get("/api/v1/portal/student/me/overview", headers=s_hdrs).json()
-    assert ov_shown["fees"] is not None
+    ov_still_hidden = client.get("/api/v1/portal/student/me/overview", headers=s_hdrs).json()
+    assert ov_still_hidden["fees"] is None
 
     # Bulk CSV Import test
     years = client.get("/api/v1/academics/years", headers=a_hdrs).json()
@@ -602,5 +601,208 @@ def test_complete_school_onboarding_auto_login_ids_first_login_rbac_and_parent_r
     # Super Admin deactivates school -> admin login blocked immediately!
     assert client.patch(f"/api/v1/platform/schools/{sch_id}/status", json={"status": "deactivated"}, headers=sa_hdrs).status_code == 200
     assert client.post("/api/v1/auth/login", json={"identifier": rst.json()["login_id"], "password": rst.json()["temporary_password"], "school_code": code}).status_code == 403
+
+
+def test_pricing_permanent_delete_strict_fee_visibility_and_timetable_crud():
+    sa = login_as("superadmin@growthnest.in")
+    sa_hdrs = auth_headers(sa["access_token"])
+
+    # 1. Super Admin creates & edits a custom pricing plan
+    plan_code = f"PRO-{uuid.uuid4().hex[:4].upper()}"
+    pl = client.post(
+        "/api/v1/platform/plans",
+        json={
+            "name": f"Growth {plan_code}",
+            "code": plan_code,
+            "price_monthly_inr": 6500,
+            "price_annual_inr": 65000,
+            "max_students": 1200,
+            "max_staff": 120,
+            "storage_limit_gb": 50,
+            "features_json": '{"sms": true, "whatsapp": true}',
+        },
+        headers=sa_hdrs,
+    )
+    assert pl.status_code == 201, pl.text
+    plan_id = pl.json()["id"]
+    upd_pl = client.put(
+        f"/api/v1/platform/plans/{plan_id}",
+        json={"price_monthly_inr": 7200, "price_annual_inr": 72000},
+        headers=sa_hdrs,
+    )
+    assert upd_pl.status_code == 200, upd_pl.text
+    assert upd_pl.json()["price_monthly_inr"] == 7200.0
+
+    # 2. Super Admin onboards a school with custom negotiated pricing
+    code = f"DEL{uuid.uuid4().hex[:3].upper()}"
+    ob = client.post(
+        "/api/v1/platform/schools",
+        json={
+            "name": f"Temp Delete School {code}",
+            "code": code,
+            "board_type": "CBSE",
+            "city": "Pune",
+            "state": "Maharashtra",
+            "academic_year_name": "2026-27",
+            "plan_id": plan_id,
+            "billing_cycle": "monthly",
+            "custom_price_inr": 5999,
+            "admin_full_name": "Ramesh Patil",
+        },
+        headers=sa_hdrs,
+    )
+    assert ob.status_code == 201, ob.text
+    sch_id = ob.json()["id"]
+    adm_creds = ob.json()["admin_credentials"]
+
+    ov = client.get("/api/v1/platform/overview", headers=sa_hdrs).json()
+    sch_row = next(s for s in ov["schools"] if s["id"] == sch_id)
+    assert sch_row["subscription_amount_inr"] == 5999.0
+
+    # Override school pricing via subscription endpoint
+    sub_upd = client.post(
+        f"/api/v1/platform/schools/{sch_id}/subscription",
+        json={
+            "plan_id": plan_id,
+            "billing_cycle": "annual",
+            "amount_inr": 55000,
+            "start_date": date.today().isoformat(),
+            "end_date": (date.today() + timedelta(days=365)).isoformat(),
+            "status": "active",
+        },
+        headers=sa_hdrs,
+    )
+    assert sub_upd.status_code == 201, sub_upd.text
+    ov_upd = client.get("/api/v1/platform/overview", headers=sa_hdrs).json()
+    sch_row_upd = next(s for s in ov_upd["schools"] if s["id"] == sch_id)
+    assert sch_row_upd["subscription_amount_inr"] == 55000.0
+
+    # 3. School Admin creates a user, then PERMANENTLY deletes that user account
+    l_adm = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": adm_creds["login_id"], "password": adm_creds["temporary_password"], "school_code": code},
+    )
+    assert l_adm.status_code == 200
+    adm_hdrs = auth_headers(l_adm.json()["access_token"])
+
+    u_create = client.post(
+        "/api/v1/users",
+        json={"full_name": "Temp Staff", "role": "teacher"},
+        headers=adm_hdrs,
+    )
+    assert u_create.status_code == 201
+    u_data = u_create.json()
+    del_u = client.delete(f"/api/v1/users/{u_data['membership_id']}", headers=adm_hdrs)
+    assert del_u.status_code == 200, del_u.text
+    # Permanently deleted account cannot log in
+    assert client.post(
+        "/api/v1/auth/login",
+        json={"identifier": u_data["login_id"], "password": u_data["temporary_password"], "school_code": code},
+    ).status_code == 401
+
+    # 4. Super Admin PERMANENTLY deletes the test school
+    del_s = client.delete(f"/api/v1/platform/schools/{sch_id}", headers=sa_hdrs)
+    assert del_s.status_code == 200, del_s.text
+    ov_after = client.get("/api/v1/platform/overview", headers=sa_hdrs).json()
+    assert all(s["id"] != sch_id for s in ov_after["schools"])
+    # Admin login for permanently deleted school must fail
+    assert client.post(
+        "/api/v1/auth/login",
+        json={"identifier": adm_creds["login_id"], "password": adm_creds["temporary_password"], "school_code": code},
+    ).status_code == 401
+
+    # Clean up test plan
+    assert client.delete(f"/api/v1/platform/plans/{plan_id}", headers=sa_hdrs).status_code == 200
+
+    # 5. Strict Fee Visibility: ONLY Super Admin, School Admin, Accountant can see fees
+    sr_admin = login_as("admin@sunrise.edu.in")
+    sr_acc = login_as("accountant@sunrise.edu.in")
+    sr_tch = login_as("teacher@sunrise.edu.in")
+    sr_par = login_as("parent@sunrise.edu.in")
+
+    # School Admin & Accountant CAN see fees
+    for tok in (sr_admin["access_token"], sr_acc["access_token"]):
+        h = auth_headers(tok)
+        d = client.get("/api/v1/dashboard/overview", headers=h).json()
+        assert d["can_view_fees"] is True
+        assert d["kpis"]["fees_collected"] is not None
+        assert client.get("/api/v1/fees/payments", headers=h).status_code == 200
+        assert client.get("/api/v1/reports/fee_collection", headers=h).status_code == 200
+
+    # Create a Principal account on Sunrise to verify Principal is ALSO blocked from fee details
+    sr_adm_hdrs = auth_headers(sr_admin["access_token"])
+    pr_res = client.post(
+        "/api/v1/users",
+        json={"full_name": "Dr. Principal Test", "role": "principal"},
+        headers=sr_adm_hdrs,
+    )
+    assert pr_res.status_code == 201
+    pr_data = pr_res.json()
+    pr_login = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": pr_data["login_id"], "password": pr_data["temporary_password"], "school_code": "SPS"},
+    )
+    assert pr_login.status_code == 200
+    pr_hdrs = auth_headers(pr_login.json()["access_token"])
+
+    # Principal & Teacher CANNOT see fee details anywhere (Dashboard, Fees API, Reports API, Student Profile)
+    stu_list = client.get("/api/v1/students", headers=sr_adm_hdrs).json()["items"]
+    sample_sid = stu_list[0]["id"]
+    for h in (pr_hdrs, auth_headers(sr_tch["access_token"])):
+        d = client.get("/api/v1/dashboard/overview", headers=h).json()
+        assert d["can_view_fees"] is False
+        assert d["kpis"]["fees_collected"] is None
+        assert d["kpis"]["fees_outstanding"] is None
+        assert d["charts"]["fee_collection_vs_outstanding"] == []
+        assert d["widgets"]["fee_defaulters"] == []
+        assert client.get("/api/v1/fees/payments", headers=h).status_code == 403
+        assert client.get("/api/v1/reports/fee_collection", headers=h).status_code == 403
+        prof = client.get(f"/api/v1/students/{sample_sid}/profile", headers=h).json()
+        assert prof["can_view_fees"] is False
+        assert prof["fee_accounts"] == []
+        assert prof["fee_payments"] == []
+
+    # Parent portal also hides fee details
+    par_hdrs = auth_headers(sr_par["access_token"])
+    kids = client.get("/api/v1/portal/parent/children", headers=par_hdrs).json()
+    par_ov = client.get(f"/api/v1/portal/parent/children/{kids[0]['student_id']}/overview", headers=par_hdrs).json()
+    assert par_ov["fees"] is None
+
+    # Permanently remove temporary test Principal account
+    assert client.delete(f"/api/v1/users/{pr_data['membership_id']}", headers=sr_adm_hdrs).status_code == 200
+
+    # 6. Timetable Period CRUD (afternoon timings + Saturday/Sunday) & Room Number CRUD
+    p_new = client.post(
+        "/api/v1/timetable/periods",
+        json={"name": "Afternoon Lab", "period_number": 99, "start_time": "15:00", "end_time": "15:50", "is_break": False},
+        headers=sr_adm_hdrs,
+    )
+    assert p_new.status_code == 201, p_new.text
+    pid = p_new.json()["id"]
+    p_upd = client.put(
+        f"/api/v1/timetable/periods/{pid}",
+        json={"name": "Afternoon Lab Updated", "period_number": 99, "start_time": "15:05", "end_time": "15:55", "is_break": False},
+        headers=sr_adm_hdrs,
+    )
+    assert p_upd.status_code == 200 and p_upd.json()["name"] == "Afternoon Lab Updated"
+    periods_after = client.get("/api/v1/timetable/periods", headers=sr_adm_hdrs).json()
+    assert any(p["id"] == pid and p["start_time"] == "15:05" for p in periods_after)
+    assert client.delete(f"/api/v1/timetable/periods/{pid}", headers=sr_adm_hdrs).status_code == 200
+
+    r_new = client.post(
+        "/api/v1/academics/classrooms",
+        json={"name": "Room 405", "building": "North Block", "floor": "4th Floor", "capacity": 45, "room_type": "classroom"},
+        headers=sr_adm_hdrs,
+    )
+    assert r_new.status_code == 201, r_new.text
+    rid = r_new.json()["id"]
+    r_upd = client.put(
+        f"/api/v1/academics/classrooms/{rid}",
+        json={"name": "Room 405-A", "building": "North Block", "floor": "4th Floor", "capacity": 50, "room_type": "lab"},
+        headers=sr_adm_hdrs,
+    )
+    assert r_upd.status_code == 200 and r_upd.json()["name"] == "Room 405-A"
+    assert client.delete(f"/api/v1/academics/classrooms/{rid}", headers=sr_adm_hdrs).status_code == 200
+
 
 

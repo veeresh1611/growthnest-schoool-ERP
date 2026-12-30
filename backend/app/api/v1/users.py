@@ -18,6 +18,8 @@ from app.core.audit import record_audit_log
 from app.core.database import get_db, utcnow
 from app.core.formatting import format_date_in
 from app.core.permissions import (
+    FEE_AUTHORIZED_ROLES,
+    FEE_PERMISSION_KEYS,
     PERMISSION_CATALOG,
     ROLE_PARENT,
     ROLE_PLATFORM_SUPER_ADMIN,
@@ -32,6 +34,7 @@ from app.core.permissions import (
 from app.core.security import hash_password
 from app.models.academics import SchoolClass, Section
 from app.models.core import (
+    PasswordResetToken,
     RefreshToken,
     RolePermissionConfig,
     School,
@@ -39,6 +42,7 @@ from app.models.core import (
     UserClassAssignment,
     UserSchoolMembership,
 )
+from app.models.operations import InAppNotification, StaffProfile
 from app.models.students import Student, StudentParentLink
 from app.services.account_service import (
     create_school_user_account,
@@ -384,6 +388,95 @@ def set_user_status(
     return {"membership_id": mem.id, "is_active": mem.is_active}
 
 
+@router.delete("/{membership_id}")
+def permanently_delete_user(
+    membership_id: str,
+    ctx: AuthContext = Depends(require_permission("users.manage")),
+    db: Session = Depends(get_db),
+):
+    """Permanently deletes a user's school membership and account (if exclusive to this school)."""
+    mem = (
+        db.query(UserSchoolMembership)
+        .filter(UserSchoolMembership.id == membership_id, UserSchoolMembership.school_id == ctx.school_id)
+        .first()
+    )
+    if not mem:
+        raise HTTPException(status_code=404, detail="User not found in this school")
+    if mem.user_id == ctx.user_id:
+        raise HTTPException(status_code=400, detail="You cannot permanently delete your own active account")
+    user = db.query(User).filter(User.id == mem.user_id).first()
+    if user and user.is_platform_super_admin:
+        raise HTTPException(status_code=403, detail="Cannot delete a Platform Super Admin account")
+
+    deleted_login_id = mem.login_id
+    deleted_name = user.full_name if user else ""
+    target_user_id = mem.user_id
+
+    # Clean up school-scoped links & tokens
+    db.query(UserClassAssignment).filter(
+        UserClassAssignment.school_id == ctx.school_id,
+        UserClassAssignment.user_id == target_user_id,
+    ).delete(synchronize_session=False)
+    db.query(StudentParentLink).filter(
+        StudentParentLink.school_id == ctx.school_id,
+        StudentParentLink.parent_user_id == target_user_id,
+    ).delete(synchronize_session=False)
+    db.query(InAppNotification).filter(
+        InAppNotification.school_id == ctx.school_id,
+        InAppNotification.user_id == target_user_id,
+    ).delete(synchronize_session=False)
+    db.query(Student).filter(
+        Student.school_id == ctx.school_id,
+        Student.user_id == target_user_id,
+    ).update({"user_id": None}, synchronize_session=False)
+    db.query(StaffProfile).filter(
+        StaffProfile.school_id == ctx.school_id,
+        StaffProfile.user_id == target_user_id,
+    ).update({"user_id": None}, synchronize_session=False)
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == target_user_id,
+        RefreshToken.school_id == ctx.school_id,
+    ).delete(synchronize_session=False)
+
+    db.delete(mem)
+    db.flush()
+
+    # If user has no remaining memberships in any other school, permanently delete the User row
+    other_mems = db.query(UserSchoolMembership).filter(UserSchoolMembership.user_id == target_user_id).count()
+    user_deleted = False
+    if user and other_mems == 0:
+        db.query(RefreshToken).filter(RefreshToken.user_id == target_user_id).delete(synchronize_session=False)
+        db.query(PasswordResetToken).filter(PasswordResetToken.user_id == target_user_id).delete(synchronize_session=False)
+        try:
+            db.delete(user)
+            db.flush()
+            user_deleted = True
+        except Exception:
+            # If user is still referenced in historical audit/exam/leave FKs, anonymize & deactivate
+            db.rollback()
+            mem2 = db.query(UserSchoolMembership).filter(UserSchoolMembership.id == membership_id).first()
+            if mem2:
+                db.delete(mem2)
+            u2 = db.query(User).filter(User.id == target_user_id).first()
+            if u2:
+                u2.is_active = False
+                u2.email = None
+                u2.username = f"deleted-{target_user_id[:8]}"
+                u2.full_name = f"[Deleted] {deleted_name}"
+                user_deleted = True
+
+    record_audit_log(
+        db,
+        action="users.permanently_deleted",
+        entity_type="user",
+        entity_id=target_user_id,
+        details={"login_id": deleted_login_id, "full_name": deleted_name, "user_removed": user_deleted},
+        ctx=ctx,
+    )
+    db.commit()
+    return {"deleted": True, "login_id": deleted_login_id, "user_removed": user_deleted}
+
+
 @router.post("/{membership_id}/reset-password")
 def reset_user_password(
     membership_id: str,
@@ -591,6 +684,8 @@ def update_school_role_permissions(
             detail=f"Role '{role_name}' cannot be customized at the school level.",
         )
     safe_allowed = VALID_SCHOOL_PERMISSIONS - {"users.manage", "settings.write"}
+    if role_name not in FEE_AUTHORIZED_ROLES:
+        safe_allowed -= FEE_PERMISSION_KEYS
     sanitized = sorted(list(set(payload.permissions) & safe_allowed))
     cfg = (
         db.query(RolePermissionConfig)
