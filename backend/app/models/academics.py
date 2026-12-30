@@ -175,3 +175,22 @@ class AcademicCalendarEvent(TimestampMixin, TenantScopedMixin, Base):
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
     is_holiday: Mapped[bool] = mapped_column(Boolean, default=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class LessonPlan(TimestampMixin, TenantScopedMixin, Base):
+    """Teacher lesson plans linked to assigned class, subject, and optional syllabus topic."""
+    __tablename__ = "lesson_plans"
+
+    academic_year_id: Mapped[str] = mapped_column(String(36), ForeignKey("academic_years.id"), nullable=False, index=True)
+    class_id: Mapped[str] = mapped_column(String(36), ForeignKey("classes.id"), nullable=False, index=True)
+    section_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("sections.id"), nullable=True)
+    subject_id: Mapped[str] = mapped_column(String(36), ForeignKey("subjects.id"), nullable=False, index=True)
+    teacher_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("staff_profiles.id"), nullable=True, index=True)
+    syllabus_topic_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("syllabi.id"), nullable=True)
+    lesson_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    objectives: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    teaching_method: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="planned")  # planned | in_progress | completed
+    remarks: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+

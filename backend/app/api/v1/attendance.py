@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit_log
 from app.core.database import get_db, utcnow
-from app.core.permissions import AuthContext, require_permission, require_school_context
+from app.core.permissions import ROLE_TEACHER, AuthContext, require_permission, require_school_context
+from app.services.teacher_scope import assert_teacher_class_access, get_teacher_scope
 from app.models.academics import AcademicYear, SchoolClass, Section
 from app.models.attendance import (
     AttendanceCorrectionLog,
@@ -84,6 +85,9 @@ def get_class_attendance(
         ay = db.query(AcademicYear).filter(AcademicYear.school_id == ctx.school_id, AcademicYear.is_current == True).first()  # noqa: E712
         ay_id = ay.id if ay else None
 
+    if ctx.role == ROLE_TEACHER:
+        assert_teacher_class_access(db, ctx.school_id, ctx.user_id, class_id, section_id, academic_year_id=ay_id)
+
     enrollments = (
         db.query(StudentEnrollment, Student)
         .join(Student, Student.id == StudentEnrollment.student_id)
@@ -131,6 +135,10 @@ def mark_bulk_student_attendance(
     ctx: AuthContext = Depends(require_permission("attendance.mark")),
     db: Session = Depends(get_db),
 ):
+    if ctx.role == ROLE_TEACHER:
+        assert_teacher_class_access(
+            db, ctx.school_id, ctx.user_id, payload.class_id, payload.section_id, academic_year_id=payload.academic_year_id
+        )
     valid_statuses = {"present", "absent", "late", "half_day", "on_leave"}
     st_settings = db.query(SchoolSetting).filter(SchoolSetting.school_id == ctx.school_id).first()
     notify_absent = bool(st_settings.notify_parent_on_absence) if st_settings else True
@@ -388,10 +396,18 @@ def create_leave_request(
     ctx: AuthContext = Depends(require_school_context),
     db: Session = Depends(get_db),
 ):
+    data = payload.model_dump()
+    if ctx.role == ROLE_TEACHER:
+        staff = db.query(StaffProfile).filter(
+            StaffProfile.school_id == ctx.school_id, StaffProfile.user_id == ctx.user_id
+        ).first()
+        if staff and not data.get("staff_id"):
+            data["requester_type"] = "teacher"
+            data["staff_id"] = staff.id
     lr = LeaveRequest(
         school_id=ctx.school_id,
         requester_user_id=ctx.user_id,
-        **payload.model_dump(),
+        **data,
     )
     db.add(lr)
     db.commit()

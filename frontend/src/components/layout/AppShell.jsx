@@ -35,41 +35,16 @@ import { useTheme } from '../../context/ThemeContext';
 import { api } from '../../api/client';
 import { formatDateIN, roleLabel } from '../../utils/format';
 
-const SCHOOL_NAV_GROUPS = [
-  {
-    title: 'Main',
-    items: [
-      { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, perm: 'dashboard.read' },
-      { to: '/notifications', label: 'Notifications', icon: Bell, perm: null },
-    ],
-  },
-  {
-    title: 'Core Academics & People',
-    items: [
-      { to: '/students', label: 'Admissions & Students', icon: Users, perm: 'students.read' },
-      { to: '/academics', label: 'Academic Management', icon: BookOpen, perm: 'academics.read' },
-      { to: '/teachers', label: 'Teacher Management', icon: GraduationCap, perm: 'teachers.read' },
-      { to: '/attendance', label: 'Attendance & Leaves', icon: CalendarCheck, perm: 'attendance.read' },
-      { to: '/timetable', label: 'Timetable & Calendar', icon: CalendarDays, perm: 'timetable.read' },
-      { to: '/exams', label: 'Exams & Results', icon: Award, perm: 'exams.read' },
-    ],
-  },
-  {
-    title: 'Finance & Operations',
-    items: [
-      { to: '/fees', label: 'Fees & Finance', icon: IndianRupee, perm: 'fees.read' },
-      { to: '/communication', label: 'Communication', icon: MessageSquare, perm: 'communication.read' },
-      { to: '/hr', label: 'Staff & HR Payroll', icon: Briefcase, perm: 'hr.read' },
-    ],
-  },
-  {
-    title: 'Insights & Config',
-    items: [
-      { to: '/reports', label: 'Reports & Analytics', icon: BarChart3, perm: 'reports.read' },
-      { to: '/users', label: 'User Management', icon: UserCog, perm: 'users.manage' },
-      { to: '/settings', label: 'School Settings', icon: Settings, perm: 'settings.read' },
-    ],
-  },
+const SCHOOL_NAV_ITEMS = [
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, perms: ['dashboard.read'] },
+  { to: '/students', label: 'Students & Admissions', icon: Users, perms: ['students.read'] },
+  { to: '/staff', label: 'Staff & HR', icon: Briefcase, perms: ['hr.read', 'teachers.read'] },
+  { to: '/academics', label: 'Academics', icon: BookOpen, perms: ['academics.read'] },
+  { to: '/attendance', label: 'Attendance', icon: CalendarCheck, perms: ['attendance.read'] },
+  { to: '/fees', label: 'Fees & Accounts', icon: IndianRupee, perms: ['fees.read', 'fees.summary'] },
+  { to: '/exams', label: 'Examinations', icon: Award, perms: ['exams.read'] },
+  { to: '/reports', label: 'Reports & Analytics', icon: BarChart3, perms: ['reports.read'] },
+  { to: '/settings', label: 'Settings', icon: Settings, perms: ['settings.read', 'users.manage'] },
 ];
 
 export default function AppShell() {
@@ -95,8 +70,6 @@ export default function AppShell() {
   const [unreadCount, setUnreadCount] = useState(0);
 
   const isPlatform = user?.role === 'platform_super_admin';
-  const isParent = user?.role === 'parent';
-  const isStudent = user?.role === 'student';
 
   useEffect(() => {
     if (!isPlatform && activeSchool) {
@@ -108,7 +81,7 @@ export default function AppShell() {
   }, [isPlatform, activeSchool]);
 
   useEffect(() => {
-    if (isPlatform || isParent || isStudent || searchQ.trim().length < 2) {
+    if (isPlatform || searchQ.trim().length < 2) {
       setSearchResults(null);
       return;
     }
@@ -119,7 +92,7 @@ export default function AppShell() {
         .catch(() => setSearchResults(null));
     }, 250);
     return () => clearTimeout(timer);
-  }, [searchQ, isPlatform, isParent, isStudent]);
+  }, [searchQ, isPlatform]);
 
   const handleLogout = async () => {
     await logout();
@@ -131,36 +104,20 @@ export default function AppShell() {
       return [
         {
           title: 'SaaS Platform Owner',
-          items: [{ to: '/platform', label: 'Platform Console', icon: ShieldCheck, perm: null }],
+          items: [{ to: '/platform', label: 'Platform Console', icon: ShieldCheck }],
         },
       ];
     }
-    if (isParent) {
-      return [
-        {
-          title: 'Parent Portal',
-          items: [
-            { to: '/parent-portal', label: 'My Children Overview', icon: Users, perm: null },
-            { to: '/notifications', label: 'Notifications', icon: Bell, perm: null },
-          ],
-        },
-      ];
-    }
-    if (isStudent) {
-      return [
-        {
-          title: 'Student Portal',
-          items: [
-            { to: '/student-portal', label: 'My Academics & Info', icon: GraduationCap, perm: null },
-            { to: '/notifications', label: 'Notifications', icon: Bell, perm: null },
-          ],
-        },
-      ];
-    }
-    return SCHOOL_NAV_GROUPS.map((g) => ({
-      ...g,
-      items: g.items.filter((it) => !it.perm || hasPermission(it.perm)),
-    })).filter((g) => g.items.length > 0);
+    const permitted = SCHOOL_NAV_ITEMS.filter((it) => {
+      if (!it.perms || it.perms.length === 0) return true;
+      return it.perms.some((p) => hasPermission(p));
+    });
+    return [
+      {
+        title: `${roleLabel(user?.role || '')} Workspace`,
+        items: permitted,
+      },
+    ];
   };
 
   const navGroups = renderNavGroups();
@@ -333,7 +290,7 @@ export default function AppShell() {
             )}
 
             {/* Global Search */}
-            {!isPlatform && !isParent && !isStudent && (
+            {!isPlatform && (
               <div className="relative hidden md:block w-64 lg:w-80">
                 <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input

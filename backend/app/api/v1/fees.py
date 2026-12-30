@@ -12,7 +12,7 @@ from app.core.audit import record_audit_log
 from app.core.config import settings
 from app.core.database import get_db, utcnow
 from app.core.formatting import amount_to_indian_words, format_date_in
-from app.core.permissions import AuthContext, require_permission
+from app.core.permissions import AuthContext, require_permission, require_school_context
 from app.models.academics import AcademicYear, SchoolClass, Section
 from app.models.core import School, SchoolSetting
 from app.models.fees import (
@@ -23,6 +23,7 @@ from app.models.fees import (
     FeeReminder,
     FeeStructure,
     FeeStructureItem,
+    SchoolExpense,
     StudentFeeAccount,
 )
 from app.models.operations import InAppNotification
@@ -815,9 +816,11 @@ def send_fee_reminders(
 def get_fee_analytics(
     academic_year_id: Optional[str] = None,
     period_mode: str = Query("academic_year"),  # academic_year (Apr-Mar) | calendar_year (Jan-Dec)
-    ctx: AuthContext = Depends(require_permission("fees.read")),
+    ctx: AuthContext = Depends(require_school_context),
     db: Session = Depends(get_db),
 ):
+    if not (ctx.has_permission("fees.read") or ctx.has_permission("fees.summary")):
+        raise HTTPException(status_code=403, detail="Missing required permission: fees.summary or fees.read")
     ay_id = academic_year_id
     if not ay_id:
         ay = db.query(AcademicYear).filter(AcademicYear.school_id == ctx.school_id, AcademicYear.is_current == True).first()  # noqa: E712
@@ -919,3 +922,123 @@ def get_fee_analytics(
         "class_wise_collection": class_wise,
         "payment_mode_distribution": payment_modes,
     }
+
+
+# ==================== SCHOOL EXPENSE MANAGEMENT (Accountant / School Admin) ====================
+
+class SchoolExpenseIn(BaseModel):
+    academic_year_id: Optional[str] = None
+    expense_date: date
+    category: str = Field(min_length=2, max_length=60)
+    title: str = Field(min_length=2, max_length=200)
+    vendor_name: Optional[str] = None
+    amount: Decimal = Field(gt=0)
+    payment_mode: str = "bank_transfer"
+    reference_no: Optional[str] = None
+    remarks: Optional[str] = None
+
+
+@router.get("/expenses")
+def list_expenses(
+    category: Optional[str] = None,
+    academic_year_id: Optional[str] = None,
+    ctx: AuthContext = Depends(require_permission("fees.expenses")),
+    db: Session = Depends(get_db),
+):
+    q = db.query(SchoolExpense).filter(
+        SchoolExpense.school_id == ctx.school_id,
+        SchoolExpense.status != "cancelled",
+    )
+    if category:
+        q = q.filter(SchoolExpense.category == category)
+    if academic_year_id:
+        q = q.filter(SchoolExpense.academic_year_id == academic_year_id)
+    rows = q.order_by(SchoolExpense.expense_date.desc(), SchoolExpense.created_at.desc()).all()
+    total_amount = sum((r.amount for r in rows), Decimal("0.00"))
+    today = date.today()
+    this_month_amount = sum(
+        (r.amount for r in rows if r.expense_date.year == today.year and r.expense_date.month == today.month),
+        Decimal("0.00"),
+    )
+    by_cat = {}
+    for r in rows:
+        by_cat[r.category] = by_cat.get(r.category, Decimal("0.00")) + r.amount
+    return {
+        "total_amount": float(total_amount),
+        "this_month_amount": float(this_month_amount),
+        "by_category": [{"name": k, "value": float(v)} for k, v in sorted(by_cat.items())],
+        "items": [
+            {
+                "id": r.id,
+                "expense_date": r.expense_date.isoformat(),
+                "expense_date_display": format_date_in(r.expense_date),
+                "category": r.category,
+                "title": r.title,
+                "vendor_name": r.vendor_name or "-",
+                "amount": float(r.amount),
+                "payment_mode": r.payment_mode,
+                "reference_no": r.reference_no or "-",
+                "remarks": r.remarks or "",
+                "status": r.status,
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.post("/expenses", status_code=201)
+def create_expense(
+    payload: SchoolExpenseIn,
+    ctx: AuthContext = Depends(require_permission("fees.expenses")),
+    db: Session = Depends(get_db),
+):
+    ay_id = payload.academic_year_id
+    if not ay_id:
+        ay = db.query(AcademicYear).filter(AcademicYear.school_id == ctx.school_id, AcademicYear.is_current == True).first()  # noqa: E712
+        ay_id = ay.id if ay else None
+    obj = SchoolExpense(
+        school_id=ctx.school_id,
+        academic_year_id=ay_id,
+        expense_date=payload.expense_date,
+        category=payload.category.strip(),
+        title=payload.title.strip(),
+        vendor_name=payload.vendor_name.strip() if payload.vendor_name else None,
+        amount=payload.amount,
+        payment_mode=payload.payment_mode,
+        reference_no=payload.reference_no.strip() if payload.reference_no else None,
+        remarks=payload.remarks,
+        recorded_by_id=ctx.user_id,
+    )
+    db.add(obj)
+    record_audit_log(
+        db,
+        action="fees.expense_recorded",
+        entity_type="school_expense",
+        details={"title": obj.title, "category": obj.category, "amount": float(obj.amount)},
+        ctx=ctx,
+    )
+    db.commit()
+    return {"id": obj.id, "title": obj.title, "amount": float(obj.amount)}
+
+
+@router.delete("/expenses/{expense_id}")
+def cancel_expense(
+    expense_id: str,
+    ctx: AuthContext = Depends(require_permission("fees.expenses")),
+    db: Session = Depends(get_db),
+):
+    obj = db.query(SchoolExpense).filter(SchoolExpense.id == expense_id, SchoolExpense.school_id == ctx.school_id).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Expense record not found")
+    obj.status = "cancelled"
+    record_audit_log(
+        db,
+        action="fees.expense_cancelled",
+        entity_type="school_expense",
+        entity_id=obj.id,
+        details={"title": obj.title, "amount": float(obj.amount)},
+        ctx=ctx,
+    )
+    db.commit()
+    return {"cancelled": True}
+

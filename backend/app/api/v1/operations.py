@@ -10,7 +10,13 @@ from sqlalchemy.orm import Session
 from app.core.audit import record_audit_log
 from app.core.database import get_db, utcnow
 from app.core.formatting import format_date_in, format_inr
-from app.core.permissions import AuthContext, require_permission, require_school_context
+from app.core.permissions import (
+    ROLE_TEACHER,
+    AuthContext,
+    require_permission,
+    require_school_context,
+)
+from app.services.teacher_scope import get_teacher_scope
 from app.models.academics import Classroom, SchoolClass, Section, Subject
 from app.models.core import School, User, UserSchoolMembership
 from app.models.operations import (
@@ -38,6 +44,7 @@ from app.models.operations import (
     StaffProfile,
     StationeryItem,
     StudentTransportAllocation,
+    TimetableApproval,
     TimetableEntry,
     TransportRoute,
     Vehicle,
@@ -133,18 +140,24 @@ def list_timetable_entries(
     class_id: Optional[str] = None,
     section_id: Optional[str] = None,
     teacher_id: Optional[str] = None,
-    ctx: AuthContext = Depends(require_school_context),
+    ctx: AuthContext = Depends(require_permission("timetable.read")),
     db: Session = Depends(get_db),
 ):
     q = db.query(TimetableEntry).filter(TimetableEntry.school_id == ctx.school_id)
     if academic_year_id:
         q = q.filter(TimetableEntry.academic_year_id == academic_year_id)
-    if class_id:
-        q = q.filter(TimetableEntry.class_id == class_id)
-    if section_id:
-        q = q.filter(TimetableEntry.section_id == section_id)
-    if teacher_id:
-        q = q.filter(TimetableEntry.teacher_id == teacher_id)
+    if ctx.role == ROLE_TEACHER:
+        scope = get_teacher_scope(db, ctx.school_id, ctx.user_id, academic_year_id=academic_year_id)
+        if not scope.staff_id:
+            return []
+        q = q.filter(TimetableEntry.teacher_id == scope.staff_id)
+    else:
+        if class_id:
+            q = q.filter(TimetableEntry.class_id == class_id)
+        if section_id:
+            q = q.filter(TimetableEntry.section_id == section_id)
+        if teacher_id:
+            q = q.filter(TimetableEntry.teacher_id == teacher_id)
     rows = q.order_by(TimetableEntry.day_of_week.asc()).all()
     cls_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == ctx.school_id).all()}
     sec_map = {s.id: s.name for s in db.query(Section).filter(Section.school_id == ctx.school_id).all()}
@@ -248,6 +261,87 @@ def delete_timetable_entry(entry_id: str, ctx: AuthContext = Depends(require_per
     db.delete(obj)
     db.commit()
     return {"message": "Timetable slot removed"}
+
+
+class TimetableApprovalIn(BaseModel):
+    academic_year_id: str
+    class_id: str
+    section_id: str
+    status: str = "approved"  # approved | draft
+    remarks: Optional[str] = None
+
+
+@router.get("/timetable/approvals")
+def list_timetable_approvals(
+    academic_year_id: Optional[str] = None,
+    ctx: AuthContext = Depends(require_permission("timetable.read")),
+    db: Session = Depends(get_db),
+):
+    q = db.query(TimetableApproval).filter(TimetableApproval.school_id == ctx.school_id)
+    if academic_year_id:
+        q = q.filter(TimetableApproval.academic_year_id == academic_year_id)
+    rows = q.all()
+    usr_map = {u.id: u.full_name for u in db.query(User).all()}
+    return [
+        {
+            "id": r.id,
+            "academic_year_id": r.academic_year_id,
+            "class_id": r.class_id,
+            "section_id": r.section_id,
+            "status": r.status,
+            "approved_by": usr_map.get(r.approved_by_id, "-"),
+            "approved_at": r.approved_at.isoformat() if r.approved_at else None,
+            "remarks": r.remarks,
+        }
+        for r in rows
+    ]
+
+
+@router.post("/timetable/approvals")
+def set_timetable_approval(
+    payload: TimetableApprovalIn,
+    ctx: AuthContext = Depends(require_permission("timetable.approve")),
+    db: Session = Depends(get_db),
+):
+    if payload.status not in ("approved", "draft"):
+        raise HTTPException(status_code=400, detail="status must be 'approved' or 'draft'")
+    existing = (
+        db.query(TimetableApproval)
+        .filter(
+            TimetableApproval.school_id == ctx.school_id,
+            TimetableApproval.academic_year_id == payload.academic_year_id,
+            TimetableApproval.class_id == payload.class_id,
+            TimetableApproval.section_id == payload.section_id,
+        )
+        .first()
+    )
+    if existing:
+        existing.status = payload.status
+        existing.remarks = payload.remarks
+        existing.approved_by_id = ctx.user_id if payload.status == "approved" else None
+        existing.approved_at = utcnow() if payload.status == "approved" else None
+        obj = existing
+    else:
+        obj = TimetableApproval(
+            school_id=ctx.school_id,
+            academic_year_id=payload.academic_year_id,
+            class_id=payload.class_id,
+            section_id=payload.section_id,
+            status=payload.status,
+            approved_by_id=ctx.user_id if payload.status == "approved" else None,
+            approved_at=utcnow() if payload.status == "approved" else None,
+            remarks=payload.remarks,
+        )
+        db.add(obj)
+    record_audit_log(
+        db,
+        action=f"timetable.{payload.status}",
+        entity_type="timetable_approval",
+        details={"class_id": payload.class_id, "section_id": payload.section_id, "status": payload.status},
+        ctx=ctx,
+    )
+    db.commit()
+    return {"id": obj.id, "status": obj.status}
 
 
 # ==================== COMMUNICATION ====================

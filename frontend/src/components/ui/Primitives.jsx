@@ -30,12 +30,42 @@ export function Card({ title, subtitle, action, children, className = '', noPadd
   );
 }
 
-export function StatCard({ label, value, subtext, icon: Icon, accent = 'brand', onClick }) {
+export function CardHeader({ title, subtitle, action }) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 px-5 py-3.5">
+      <div>
+        {title && <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{title}</h2>}
+        {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
+      </div>
+      {action && <div className="shrink-0">{action}</div>}
+    </div>
+  );
+}
+
+export function Badge({ children, color = 'slate' }) {
+  const palette = {
+    slate: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+    green: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-900',
+    blue: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-900',
+    amber: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900',
+    red: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900',
+  };
+  return (
+    <span className={`inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium ${palette[color] || palette.slate}`}>
+      {children}
+    </span>
+  );
+}
+
+export function StatCard({ label, value, subtext, sub, icon: Icon, accent = 'brand', onClick }) {
+  const displaySub = subtext || sub;
   const accentMap = {
     brand: 'bg-brand-50 text-brand-700 dark:bg-brand-950/70 dark:text-brand-300',
     navy: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
     emerald: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
     amber: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+    gold: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+    slate: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
     red: 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300',
     blue: 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300',
   };
@@ -60,7 +90,7 @@ export function StatCard({ label, value, subtext, icon: Icon, accent = 'brand', 
           </div>
         )}
       </div>
-      {subtext && <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate">{subtext}</p>}
+      {displaySub && <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 truncate">{displaySub}</p>}
     </button>
   );
 }
@@ -286,5 +316,6 @@ export const btnPrimary =
   'inline-flex items-center justify-center gap-1.5 rounded-md bg-brand-700 hover:bg-brand-800 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors disabled:opacity-50';
 export const btnSecondary =
   'inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-50';
+export const btnOutline = btnSecondary;
 export const btnDanger =
   'inline-flex items-center justify-center gap-1.5 rounded-md bg-red-600 hover:bg-red-700 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors disabled:opacity-50';

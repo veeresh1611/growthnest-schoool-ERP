@@ -138,6 +138,23 @@ class TimetableEntry(TimestampMixin, TenantScopedMixin, Base):
     classroom_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("classrooms.id"), nullable=True)
 
 
+class TimetableApproval(TimestampMixin, TenantScopedMixin, Base):
+    """Tracks Principal approval status of a class-section timetable."""
+    __tablename__ = "timetable_approvals"
+    __table_args__ = (
+        UniqueConstraint("school_id", "academic_year_id", "class_id", "section_id", name="uq_tt_approval_cls_sec"),
+    )
+
+    academic_year_id: Mapped[str] = mapped_column(String(36), ForeignKey("academic_years.id"), nullable=False, index=True)
+    class_id: Mapped[str] = mapped_column(String(36), ForeignKey("classes.id"), nullable=False)
+    section_id: Mapped[str] = mapped_column(String(36), ForeignKey("sections.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | approved
+    approved_by_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    remarks: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+
 # ==================== COMMUNICATION ====================
 
 class Announcement(TimestampMixin, TenantScopedMixin, Base):

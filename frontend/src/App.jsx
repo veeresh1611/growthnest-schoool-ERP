@@ -12,27 +12,19 @@ import MainDashboardPage from './pages/dashboard/MainDashboardPage';
 import StudentsPage from './pages/students/StudentsPage';
 import StudentProfilePage from './pages/students/StudentProfilePage';
 import AcademicsPage from './pages/academics/AcademicsPage';
-import TeachersPage from './pages/teachers/TeachersPage';
+import StaffHRPage from './pages/staff/StaffHRPage';
 import AttendancePage from './pages/attendance/AttendancePage';
 import FeesPage from './pages/fees/FeesPage';
 import ExamsPage from './pages/exams/ExamsPage';
-import ParentPortalPage from './pages/portals/ParentPortalPage';
-import StudentPortalPage from './pages/portals/StudentPortalPage';
-import TimetablePage from './pages/operations/TimetablePage';
-import CommunicationPage from './pages/operations/CommunicationPage';
-import HRPage from './pages/operations/HRPage';
 import NotificationsPage from './pages/operations/NotificationsPage';
 import ReportsPage from './pages/reports/ReportsPage';
 import SchoolSettingsPage from './pages/settings/SchoolSettingsPage';
-import UserManagementPage from './pages/users/UserManagementPage';
 
 function HomeRedirect() {
   const { user, loading } = useAuth();
   if (loading) return <LoadingSpinner />;
   if (!user) return <Navigate to="/login" replace />;
   if (user.role === 'platform_super_admin') return <Navigate to="/platform" replace />;
-  if (user.role === 'parent') return <Navigate to="/parent-portal" replace />;
-  if (user.role === 'student') return <Navigate to="/student-portal" replace />;
   return <Navigate to="/dashboard" replace />;
 }
 
@@ -103,19 +95,18 @@ export default function App() {
                 <Route path="/notifications" element={<NotificationsPage />} />
                 <Route path="/students" element={<StudentsPage />} />
                 <Route path="/students/:studentId" element={<StudentProfilePage />} />
+                <Route path="/staff" element={<StaffHRPage />} />
+                <Route path="/teachers" element={<Navigate to="/staff" replace />} />
+                <Route path="/hr" element={<Navigate to="/staff" replace />} />
                 <Route path="/academics" element={<AcademicsPage />} />
-                <Route path="/teachers" element={<TeachersPage />} />
+                <Route path="/timetable" element={<Navigate to="/academics?tab=timetable" replace />} />
                 <Route path="/attendance" element={<AttendancePage />} />
                 <Route path="/fees" element={<FeesPage />} />
                 <Route path="/exams" element={<ExamsPage />} />
-                <Route path="/timetable" element={<TimetablePage />} />
-                <Route path="/communication" element={<CommunicationPage />} />
-                <Route path="/hr" element={<HRPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
-                <Route path="/users" element={<UserManagementPage />} />
                 <Route path="/settings" element={<SchoolSettingsPage />} />
-                <Route path="/parent-portal" element={<ParentPortalPage />} />
-                <Route path="/student-portal" element={<StudentPortalPage />} />
+                <Route path="/users" element={<Navigate to="/settings?tab=users" replace />} />
+                <Route path="/communication" element={<Navigate to="/settings?tab=communication" replace />} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

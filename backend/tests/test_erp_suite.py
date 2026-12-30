@@ -255,24 +255,13 @@ def test_student_registration_promotion_preserves_history():
     assert len(prof["academic_history"]) == 2
 
 
-def test_parent_portal_multi_child_and_strict_scoping():
-    parent = login_as("parent@sunrise.edu.in")
-    hdrs = auth_headers(parent["access_token"])
-
-    children = client.get("/api/v1/portal/parent/children", headers=hdrs).json()
-    assert len(children) == 2  # Multi-child family!
-
-    ov = client.get(f"/api/v1/portal/parent/children/{children[0]['student_id']}/overview", headers=hdrs)
-    assert ov.status_code == 200
-    assert ov.json()["student"]["id"] == children[0]["student_id"]
-
-    # Attempt to access another unlinked student from the SAME school -> MUST return 403!
-    admin = login_as("admin@sunrise.edu.in")
-    all_stu = client.get("/api/v1/students", headers=auth_headers(admin["access_token"])).json()["items"]
-    child_ids = {c["student_id"] for c in children}
-    unlinked = next(s for s in all_stu if s["id"] not in child_ids)
-    denied = client.get(f"/api/v1/portal/parent/children/{unlinked['id']}/overview", headers=hdrs)
-    assert denied.status_code == 403
+def test_parent_and_student_portals_disabled():
+    # Exclusively internal School Administration ERP: Parent & Student logins and portal routes must be blocked
+    for email in ("parent@sunrise.edu.in", "student@sunrise.edu.in"):
+        r = client.post("/api/v1/auth/login", json={"email": email, "password": "Admin@123"})
+        assert r.status_code == 403
+    assert client.get("/api/v1/portal/parent/children").status_code == 404
+    assert client.get("/api/v1/portal/student/me/overview").status_code == 404
 
 
 def test_attendance_correction_audit_and_timetable_conflict_and_exams_and_reports():
@@ -399,20 +388,9 @@ def test_white_label_school_logo_upload_and_branded_receipt_pdf():
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
 
 
-def test_student_portal_fee_policy_and_bulk_csv_import():
+def test_bulk_csv_student_import():
     admin = login_as("admin@sunrise.edu.in")
     a_hdrs = auth_headers(admin["access_token"])
-    stu = login_as("student@sunrise.edu.in")
-    s_hdrs = auth_headers(stu["access_token"])
-
-    # Strict fee privacy: Student portal NEVER exposes fee details (only Super Admin, School Admin & Accountant)
-    ov_hidden = client.get("/api/v1/portal/student/me/overview", headers=s_hdrs).json()
-    assert ov_hidden["fees"] is None
-
-    # Even if configuration flag is toggled, student portal must keep fees hidden
-    client.put("/api/v1/settings/configuration", json={"student_portal_show_fees": True}, headers=a_hdrs)
-    ov_still_hidden = client.get("/api/v1/portal/student/me/overview", headers=s_hdrs).json()
-    assert ov_still_hidden["fees"] is None
 
     # Bulk CSV Import test
     years = client.get("/api/v1/academics/years", headers=a_hdrs).json()
@@ -513,7 +491,7 @@ def test_complete_school_onboarding_auto_login_ids_first_login_rbac_and_parent_r
     tch_hdrs = auth_headers(l_tch.json()["access_token"])
     assert client.get("/api/v1/students", headers=tch_hdrs).json()["total"] == 0
 
-    # 6. Admit two sibling students -> auto-generates STU001, STU002 and REUSES single PAR001 parent account!
+    # 6. Admit two students (no Parent/Student portal logins in internal School Admin ERP)
     cls_res = client.post("/api/v1/academics/classes", json={"name": "Class 1", "code": "C1", "display_order": 1, "level": "Primary"}, headers=adm_hdrs).json()
     sec_res = client.post("/api/v1/academics/sections", json={"class_id": cls_res["id"], "name": "A", "capacity": 40}, headers=adm_hdrs).json()
     years = client.get("/api/v1/academics/years", headers=adm_hdrs).json()
@@ -533,19 +511,13 @@ def test_complete_school_onboarding_auto_login_ids_first_login_rbac_and_parent_r
             "academic_year_id": ay_id,
             "class_id": cls_res["id"],
             "section_id": sec_res["id"],
-            "create_student_account": True,
-            "create_parent_account": True,
+            "create_student_account": False,
+            "create_parent_account": False,
         },
         headers=adm_hdrs,
     )
     assert s1.status_code == 201, s1.text
-    s1_data = s1.json()
-    assert s1_data["student_account"]["login_id"] == "STU001"
-    assert s1_data["parent_accounts"][0]["login_id"] == "PAR001"
-    assert s1_data["parent_accounts"][0]["reused_existing_account"] is False
-    par_pwd = s1_data["parent_accounts"][0]["temporary_password"]
 
-    # Admit 2nd sibling with same father_phone -> MUST reuse PAR001 without creating PAR002!
     s2 = client.post(
         "/api/v1/students",
         json={
@@ -560,23 +532,12 @@ def test_complete_school_onboarding_auto_login_ids_first_login_rbac_and_parent_r
             "academic_year_id": ay_id,
             "class_id": cls_res["id"],
             "section_id": sec_res["id"],
-            "create_student_account": True,
-            "create_parent_account": True,
+            "create_student_account": False,
+            "create_parent_account": False,
         },
         headers=adm_hdrs,
     )
     assert s2.status_code == 201, s2.text
-    s2_data = s2.json()
-    assert s2_data["student_account"]["login_id"] == "STU002"
-    assert s2_data["parent_accounts"][0]["login_id"] == "PAR001"
-    assert s2_data["parent_accounts"][0]["reused_existing_account"] is True
-
-    # Parent PAR001 logs in and sees BOTH linked children!
-    l_par = client.post("/api/v1/auth/login", json={"identifier": "PAR001", "password": par_pwd, "school_code": code})
-    assert l_par.status_code == 200
-    par_hdrs = auth_headers(l_par.json()["access_token"])
-    kids = client.get("/api/v1/portal/parent/children", headers=par_hdrs).json()
-    assert len(kids) == 2
 
     # 7. Bulk user import + export + deactivate user + Super Admin reset admin credentials + deactivate school
     bulk_csv = b"full_name,role,email,phone,class_name,section_name\nNeha Joshi,teacher,,+91-9222333444,Class 1,A\n"
@@ -714,62 +675,147 @@ def test_pricing_permanent_delete_strict_fee_visibility_and_timetable_crud():
     # Clean up test plan
     assert client.delete(f"/api/v1/platform/plans/{plan_id}", headers=sa_hdrs).status_code == 200
 
-    # 5. Strict Fee Visibility: ONLY Super Admin, School Admin, Accountant can see fees
+    # 5. Four-Role Separation, Financial Summary vs Operations, Teacher Scoping, Allocation, Timetable Approval & Expenses
     sr_admin = login_as("admin@sunrise.edu.in")
+    sr_prin = login_as("principal@sunrise.edu.in")
     sr_acc = login_as("accountant@sunrise.edu.in")
     sr_tch = login_as("teacher@sunrise.edu.in")
-    sr_par = login_as("parent@sunrise.edu.in")
 
-    # School Admin & Accountant CAN see fees
-    for tok in (sr_admin["access_token"], sr_acc["access_token"]):
-        h = auth_headers(tok)
+    sr_adm_hdrs = auth_headers(sr_admin["access_token"])
+    pr_hdrs = auth_headers(sr_prin["access_token"])
+    acc_hdrs = auth_headers(sr_acc["access_token"])
+    tch_hdrs = auth_headers(sr_tch["access_token"])
+
+    # School Admin & Accountant have FULL fee access & expense management
+    for h in (sr_adm_hdrs, acc_hdrs):
         d = client.get("/api/v1/dashboard/overview", headers=h).json()
-        assert d["can_view_fees"] is True
+        assert d["can_view_fee_summary"] is True
+        assert d["can_manage_fees"] is True
         assert d["kpis"]["fees_collected"] is not None
         assert client.get("/api/v1/fees/payments", headers=h).status_code == 200
         assert client.get("/api/v1/reports/fee_collection", headers=h).status_code == 200
 
-    # Create a Principal account on Sunrise to verify Principal is ALSO blocked from fee details
-    sr_adm_hdrs = auth_headers(sr_admin["access_token"])
-    pr_res = client.post(
-        "/api/v1/users",
-        json={"full_name": "Dr. Principal Test", "role": "principal"},
-        headers=sr_adm_hdrs,
+    # Accountant records & cancels a School Expense, and is BLOCKED from Teacher Allocation & Exams
+    exp_res = client.post(
+        "/api/v1/fees/expenses",
+        json={"expense_date": date.today().isoformat(), "category": "Utilities", "title": "Electricity Bill", "vendor_name": "BESCOM", "amount": 18500, "payment_mode": "bank_transfer"},
+        headers=acc_hdrs,
     )
-    assert pr_res.status_code == 201
-    pr_data = pr_res.json()
-    pr_login = client.post(
-        "/api/v1/auth/login",
-        json={"identifier": pr_data["login_id"], "password": pr_data["temporary_password"], "school_code": "SPS"},
+    assert exp_res.status_code == 201, exp_res.text
+    exp_list = client.get("/api/v1/fees/expenses", headers=acc_hdrs).json()
+    assert exp_list["total_amount"] >= 18500
+    assert client.delete(f"/api/v1/fees/expenses/{exp_res.json()['id']}", headers=acc_hdrs).status_code == 200
+
+    # Accountant BLOCKED from Teacher Allocation, Timetable, and Examinations
+    assert client.get("/api/v1/academics/subject-allocations", headers=acc_hdrs).status_code == 403
+    assert client.get("/api/v1/timetable/entries", headers=acc_hdrs).status_code == 403
+    assert client.get("/api/v1/exams", headers=acc_hdrs).status_code == 403
+
+    # Principal sees READ-ONLY financial summary on Dashboard & /fees/analytics, but CANNOT manage detailed payments/expenses
+    pr_dash = client.get("/api/v1/dashboard/overview", headers=pr_hdrs).json()
+    assert pr_dash["can_view_fee_summary"] is True
+    assert pr_dash["can_manage_fees"] is False
+    assert pr_dash["kpis"]["fees_collected"] is not None
+    assert pr_dash["principal_summary"] is not None
+    assert client.get("/api/v1/fees/analytics", headers=pr_hdrs).status_code == 200
+    assert client.get("/api/v1/reports/financial_summary", headers=pr_hdrs).status_code == 200
+    assert client.get("/api/v1/fees/payments", headers=pr_hdrs).status_code == 403
+    assert client.get("/api/v1/fees/expenses", headers=pr_hdrs).status_code == 403
+
+    # Principal approves a Timetable
+    years = client.get("/api/v1/academics/years", headers=pr_hdrs).json()
+    ay_curr = next(y for y in years if y["is_current"])
+    classes = client.get("/api/v1/academics/classes", headers=pr_hdrs).json()
+    appr = client.post(
+        "/api/v1/timetable/approvals",
+        json={"academic_year_id": ay_curr["id"], "class_id": classes[0]["id"], "section_id": classes[0]["sections"][0]["id"], "status": "approved"},
+        headers=pr_hdrs,
     )
-    assert pr_login.status_code == 200
-    pr_hdrs = auth_headers(pr_login.json()["access_token"])
+    assert appr.status_code == 200 and appr.json()["status"] == "approved"
 
-    # Principal & Teacher CANNOT see fee details anywhere (Dashboard, Fees API, Reports API, Student Profile)
-    stu_list = client.get("/api/v1/students", headers=sr_adm_hdrs).json()["items"]
-    sample_sid = stu_list[0]["id"]
-    for h in (pr_hdrs, auth_headers(sr_tch["access_token"])):
-        d = client.get("/api/v1/dashboard/overview", headers=h).json()
-        assert d["can_view_fees"] is False
-        assert d["kpis"]["fees_collected"] is None
-        assert d["kpis"]["fees_outstanding"] is None
-        assert d["charts"]["fee_collection_vs_outstanding"] == []
-        assert d["widgets"]["fee_defaulters"] == []
-        assert client.get("/api/v1/fees/payments", headers=h).status_code == 403
-        assert client.get("/api/v1/reports/fee_collection", headers=h).status_code == 403
-        prof = client.get(f"/api/v1/students/{sample_sid}/profile", headers=h).json()
-        assert prof["can_view_fees"] is False
-        assert prof["fee_accounts"] == []
-        assert prof["fee_payments"] == []
+    # Principal allocates Teacher & duplicate allocation is blocked with 409
+    subjects = client.get("/api/v1/academics/subjects", headers=pr_hdrs).json()
+    teachers = client.get("/api/v1/teachers", headers=pr_hdrs).json()
+    target_cls = classes[-1]
+    target_sec = target_cls["sections"][0]
+    target_sub = subjects[-1]
+    # Remove if already allocated
+    existing_allocs = client.get(f"/api/v1/academics/subject-allocations?academic_year_id={ay_curr['id']}", headers=pr_hdrs).json()
+    for al in existing_allocs:
+        if al["class_id"] == target_cls["id"] and al["section_id"] == target_sec["id"] and al["subject_id"] == target_sub["id"]:
+            client.delete(f"/api/v1/academics/subject-allocations/{al['id']}", headers=pr_hdrs)
+    al_create = client.post(
+        "/api/v1/academics/subject-allocations",
+        json={
+            "academic_year_id": ay_curr["id"],
+            "class_id": target_cls["id"],
+            "section_id": target_sec["id"],
+            "subject_id": target_sub["id"],
+            "teacher_id": teachers[0]["id"],
+            "periods_per_week": 4,
+        },
+        headers=pr_hdrs,
+    )
+    assert al_create.status_code == 201, al_create.text
+    # Duplicate must be rejected with 409
+    al_dup = client.post(
+        "/api/v1/academics/subject-allocations",
+        json={
+            "academic_year_id": ay_curr["id"],
+            "class_id": target_cls["id"],
+            "section_id": target_sec["id"],
+            "subject_id": target_sub["id"],
+            "teacher_id": teachers[0]["id"],
+            "periods_per_week": 4,
+        },
+        headers=pr_hdrs,
+    )
+    assert al_dup.status_code == 409
+    assert client.delete(f"/api/v1/academics/subject-allocations/{al_create.json()['id']}", headers=pr_hdrs).status_code == 200
 
-    # Parent portal also hides fee details
-    par_hdrs = auth_headers(sr_par["access_token"])
-    kids = client.get("/api/v1/portal/parent/children", headers=par_hdrs).json()
-    par_ov = client.get(f"/api/v1/portal/parent/children/{kids[0]['student_id']}/overview", headers=par_hdrs).json()
-    assert par_ov["fees"] is None
+    # Teacher CANNOT see any fees, CANNOT modify allocations, and is strictly scoped to assigned classes/subjects
+    tch_dash = client.get("/api/v1/dashboard/overview", headers=tch_hdrs).json()
+    assert tch_dash["can_view_fee_summary"] is False
+    assert tch_dash["kpis"]["fees_collected"] is None
+    assert tch_dash["teacher_summary"] is not None
+    assert client.get("/api/v1/fees/analytics", headers=tch_hdrs).status_code == 403
+    assert client.get("/api/v1/fees/payments", headers=tch_hdrs).status_code == 403
+    assert client.get("/api/v1/reports/financial_summary", headers=tch_hdrs).status_code == 403
+    assert client.post(
+        "/api/v1/academics/subject-allocations",
+        json={"academic_year_id": ay_curr["id"], "class_id": target_cls["id"], "section_id": target_sec["id"], "subject_id": target_sub["id"], "teacher_id": teachers[0]["id"]},
+        headers=tch_hdrs,
+    ).status_code == 403
 
-    # Permanently remove temporary test Principal account
-    assert client.delete(f"/api/v1/users/{pr_data['membership_id']}", headers=sr_adm_hdrs).status_code == 200
+    # Teacher creates Lesson Plan & Homework for an assigned class/subject, and is BLOCKED on unassigned class
+    my_allocs = tch_dash["teacher_summary"]["assigned_allocations"]
+    assert len(my_allocs) >= 1
+    first_al = my_allocs[0]
+    lp = client.post(
+        "/api/v1/academics/lesson-plans",
+        json={
+            "academic_year_id": ay_curr["id"],
+            "class_id": first_al["class_id"],
+            "section_id": first_al["section_id"],
+            "subject_id": first_al["subject_id"],
+            "lesson_date": date.today().isoformat(),
+            "title": "Introduction to Fractions",
+            "objectives": "Understand numerator and denominator",
+        },
+        headers=tch_hdrs,
+    )
+    assert lp.status_code == 201, lp.text
+    assert client.delete(f"/api/v1/academics/lesson-plans/{lp.json()['id']}", headers=tch_hdrs).status_code == 200
+
+    # Find a class NOT assigned to this teacher and verify attendance marking returns 403!
+    assigned_cls_ids = {a["class_id"] for a in my_allocs} | {c["class_id"] for c in tch_dash["teacher_summary"]["class_teacher_of"]}
+    unassigned_cls = next((c for c in classes if c["id"] not in assigned_cls_ids), None)
+    if unassigned_cls:
+        denied_att = client.get(
+            f"/api/v1/attendance/students?class_id={unassigned_cls['id']}&section_id={unassigned_cls['sections'][0]['id']}&attendance_date={date.today().isoformat()}",
+            headers=tch_hdrs,
+        )
+        assert denied_att.status_code == 403
 
     # 6. Timetable Period CRUD (afternoon timings + Saturday/Sunday) & Room Number CRUD
     p_new = client.post(

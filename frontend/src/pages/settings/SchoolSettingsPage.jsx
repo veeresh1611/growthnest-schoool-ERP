@@ -1,26 +1,37 @@
 import React, { useEffect, useState } from 'react';
-import { Upload, Save, ShieldCheck, Plus, Building2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Upload, Save, ShieldCheck, Building2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { formatDateIN, roleLabel } from '../../utils/format';
-import { Card, DataTable, LoadingSpinner, Modal, PageHeader, StatusBadge, Tabs, btnDanger, btnPrimary, btnSecondary, inputCls } from '../../components/ui/Primitives';
+import { formatDateIN } from '../../utils/format';
+import UserManagementPage from '../users/UserManagementPage';
+import CommunicationPage from '../operations/CommunicationPage';
+import { Card, DataTable, LoadingSpinner, PageHeader, StatusBadge, Tabs, btnDanger, btnPrimary, btnSecondary, inputCls } from '../../components/ui/Primitives';
 
 export default function SchoolSettingsPage() {
   const { user, refreshMe, hasPermission } = useAuth();
   const toast = useToast();
-  const [tab, setTab] = useState('branding');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTab] = useState(searchParams.get('tab') || 'branding');
   const [profile, setProfile] = useState(null);
   const [cfg, setCfg] = useState(null);
-  const [users, setUsers] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const [logoTick, setLogoTick] = useState(Date.now());
-  const [userOpen, setUserOpen] = useState(false);
-  const [userForm, setUserForm] = useState({ full_name: '', email: '', phone: '', password: '', role: 'accountant' });
   const [mfaSetup, setMfaSetup] = useState(null);
   const [mfaCode, setMfaCode] = useState('');
+
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t && t !== tab) setTab(t);
+  }, [searchParams]);
+
+  const switchTab = (next) => {
+    setTab(next);
+    setSearchParams({ tab: next });
+  };
 
   const loadAll = async () => {
     setLoading(true);
@@ -28,7 +39,6 @@ export default function SchoolSettingsPage() {
       const res = await api.get('/settings/school-profile');
       setProfile(res.profile);
       setCfg(res.settings);
-      if (hasPermission('users.manage')) setUsers(await api.get('/auth/school-users'));
       if (hasPermission('audit.read')) setAuditLogs(await api.get('/settings/audit-logs?limit=80'));
     } catch (err) {
       toast.error(err.message);
@@ -124,11 +134,12 @@ export default function SchoolSettingsPage() {
 
       <Tabs
         active={tab}
-        onChange={setTab}
+        onChange={switchTab}
         tabs={[
-          { id: 'branding', label: 'School Profile & Logo' },
-          { id: 'receipts', label: 'Fee Receipt, Report Card & Rules' },
-          ...(hasPermission('users.manage') ? [{ id: 'users', label: `Users & Roles (${users.length})` }] : []),
+          { id: 'branding', label: 'School Profile & Branding' },
+          { id: 'receipts', label: 'Academic & Receipt Rules' },
+          ...(hasPermission('users.manage') ? [{ id: 'users', label: 'User Accounts & Roles' }] : []),
+          ...(hasPermission('communication.read') ? [{ id: 'communication', label: 'Announcements & Circulars' }] : []),
           { id: 'security', label: 'MFA & Security' },
           ...(hasPermission('audit.read') ? [{ id: 'audit', label: 'Audit Trail' }] : []),
         ]}
@@ -227,19 +238,12 @@ export default function SchoolSettingsPage() {
         </Card>
       )}
 
-      {tab === 'users' && (
-        <Card title="School Users & Role Assignments" action={<button onClick={() => setUserOpen(true)} className={btnPrimary}><Plus className="h-4 w-4" /> Add User</button>}>
-          <DataTable
-            data={users}
-            columns={[
-              { header: 'Name', accessor: 'full_name', sortable: true },
-              { header: 'Email', accessor: 'email' },
-              { header: 'Role', accessor: 'role', render: (r) => roleLabel(r.role) },
-              { header: 'MFA', render: (r) => <StatusBadge status={r.mfa_enabled ? 'active' : 'pending'} /> },
-              { header: 'Status', render: (r) => <StatusBadge status={r.is_active ? 'active' : 'suspended'} /> },
-            ]}
-          />
-        </Card>
+      {(tab === 'users' || tab === 'roles') && hasPermission('users.manage') && (
+        <UserManagementPage embedded initialTab={tab === 'roles' ? 'roles' : 'users'} />
+      )}
+
+      {tab === 'communication' && hasPermission('communication.read') && (
+        <CommunicationPage />
       )}
 
       {tab === 'security' && (
@@ -285,21 +289,6 @@ export default function SchoolSettingsPage() {
           />
         </Card>
       )}
-
-      <Modal open={userOpen} onClose={() => setUserOpen(false)} title="Create School Staff / Admin User">
-        <form onSubmit={handleCreateUser} className="space-y-3">
-          <input required placeholder="Full Name *" value={userForm.full_name} onChange={(e) => setUserForm({ ...userForm, full_name: e.target.value })} className={inputCls} />
-          <input required type="email" placeholder="Email Address *" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} className={inputCls} />
-          <input placeholder="Phone" value={userForm.phone} onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })} className={inputCls} />
-          <input required type="password" minLength={8} placeholder="Password (min 8 chars) *" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className={inputCls} />
-          <select value={userForm.role} onChange={(e) => setUserForm({ ...userForm, role: e.target.value })} className={inputCls}>
-            {['school_admin', 'principal', 'accountant', 'teacher', 'librarian', 'transport_manager', 'hr_manager'].map((r) => (
-              <option key={r} value={r}>{roleLabel(r)}</option>
-            ))}
-          </select>
-          <div className="flex justify-end gap-2"><button type="button" onClick={() => setUserOpen(false)} className={btnSecondary}>Cancel</button><button type="submit" className={btnPrimary}>Create User</button></div>
-        </form>
-      </Modal>
     </div>
   );
 }

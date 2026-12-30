@@ -18,14 +18,19 @@ from app.core.audit import record_audit_log
 from app.core.database import get_db, utcnow
 from app.core.formatting import format_date_in
 from app.core.permissions import (
+    ACCOUNTANT_BLOCKED_PERMISSIONS,
+    BLOCKED_PORTAL_ROLES,
     FEE_AUTHORIZED_ROLES,
     FEE_PERMISSION_KEYS,
     PERMISSION_CATALOG,
+    ROLE_ACCOUNTANT,
     ROLE_PARENT,
     ROLE_PLATFORM_SUPER_ADMIN,
     ROLE_SCHOOL_ADMIN,
+    ROLE_TEACHER,
     SCHOOL_CUSTOMIZABLE_ROLES,
     SCHOOL_MANAGEABLE_ROLES,
+    TEACHER_BLOCKED_PERMISSIONS,
     VALID_SCHOOL_PERMISSIONS,
     AuthContext,
     require_permission,
@@ -175,6 +180,8 @@ def _serialize_school_users(
 
     out = []
     for mem, u in rows:
+        if mem.role in BLOCKED_PORTAL_ROLES:
+            continue
         user_assigns = assign_by_user.get(u.id, [])
         if class_id and not any(a["class_id"] == class_id for a in user_assigns):
             continue
@@ -242,11 +249,29 @@ def create_user(
     if payload.class_assignments:
         _sync_class_assignments(db, ctx.school_id, user.id, payload.class_assignments)
 
-    if payload.role == ROLE_PARENT and payload.linked_student_ids:
-        for sid in payload.linked_student_ids:
-            st = db.query(Student).filter(Student.id == sid, Student.school_id == ctx.school_id).first()
-            if st:
-                link_parent_to_student(db, ctx.school_id, user.id, st.id)
+    # Auto-link a StaffProfile for internal staff roles (Teacher/Principal/Accountant) to prevent duplicate data entry
+    if payload.role in ("teacher", "principal", "accountant"):
+        existing_sp = db.query(StaffProfile).filter(
+            StaffProfile.school_id == ctx.school_id, StaffProfile.user_id == user.id
+        ).first()
+        if not existing_sp:
+            from datetime import date as _date
+            emp_code = mem.login_id or f"EMP-{user.id[:6].upper()}"
+            if db.query(StaffProfile).filter(StaffProfile.school_id == ctx.school_id, StaffProfile.employee_code == emp_code).first():
+                emp_code = f"{emp_code}-{user.id[:3].upper()}"
+            db.add(
+                StaffProfile(
+                    school_id=ctx.school_id,
+                    user_id=user.id,
+                    employee_code=emp_code,
+                    full_name=payload.full_name.strip(),
+                    email=payload.email or f"{(mem.login_id or 'staff').lower()}@{school.code.lower()}.local",
+                    phone=payload.phone or "-",
+                    joining_date=_date.today(),
+                    is_teaching=(payload.role == "teacher"),
+                    status="active",
+                )
+            )
 
     record_audit_log(
         db,
@@ -686,6 +711,10 @@ def update_school_role_permissions(
     safe_allowed = VALID_SCHOOL_PERMISSIONS - {"users.manage", "settings.write"}
     if role_name not in FEE_AUTHORIZED_ROLES:
         safe_allowed -= FEE_PERMISSION_KEYS
+    if role_name == ROLE_TEACHER:
+        safe_allowed -= TEACHER_BLOCKED_PERMISSIONS
+    if role_name == ROLE_ACCOUNTANT:
+        safe_allowed -= ACCOUNTANT_BLOCKED_PERMISSIONS
     sanitized = sorted(list(set(payload.permissions) & safe_allowed))
     cfg = (
         db.query(RolePermissionConfig)

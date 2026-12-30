@@ -14,7 +14,6 @@ from app.api.v1 import (
     fees,
     operations,
     platform,
-    portals,
     reports,
     school_settings,
     students,
@@ -93,7 +92,6 @@ app.include_router(teachers.router, prefix=API_PREFIX)
 app.include_router(attendance.router, prefix=API_PREFIX)
 app.include_router(fees.router, prefix=API_PREFIX)
 app.include_router(exams.router, prefix=API_PREFIX)
-app.include_router(portals.router, prefix=API_PREFIX)
 app.include_router(operations.router, prefix=API_PREFIX)
 app.include_router(dashboard.router, prefix=API_PREFIX)
 app.include_router(reports.router, prefix=API_PREFIX)

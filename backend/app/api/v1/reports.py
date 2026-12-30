@@ -6,7 +6,14 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.formatting import format_date_in
-from app.core.permissions import FEE_AUTHORIZED_ROLES, AuthContext, require_permission
+from app.core.permissions import (
+    FEE_AUTHORIZED_ROLES,
+    FEE_SUMMARY_ROLES,
+    ROLE_ACCOUNTANT,
+    ROLE_TEACHER,
+    AuthContext,
+    require_permission,
+)
 from app.models.academics import AcademicYear, SchoolClass, Section
 from app.models.attendance import StudentAttendance
 from app.models.core import AuditLog, School
@@ -169,14 +176,26 @@ def _build_report_dataset(
     raise HTTPException(status_code=404, detail=f"Unknown report type '{report_type}'")
 
 
-FEE_REPORT_TYPES = {"fee_collection", "outstanding_fees", "defaulters", "financial_summary"}
+FEE_DETAILED_REPORT_TYPES = {"fee_collection", "outstanding_fees", "defaulters"}
+FEE_SUMMARY_REPORT_TYPES = {"financial_summary"}
+EXAM_REPORT_TYPES = {"examinations", "student_performance"}
+
+
+def _is_report_allowed(role: str, report_id: str) -> bool:
+    if report_id in FEE_DETAILED_REPORT_TYPES:
+        return role in FEE_AUTHORIZED_ROLES
+    if report_id in FEE_SUMMARY_REPORT_TYPES:
+        return role in FEE_SUMMARY_ROLES
+    if report_id in EXAM_REPORT_TYPES and role == ROLE_ACCOUNTANT:
+        return False
+    if report_id in ("daily_activity", "teachers") and role == ROLE_TEACHER:
+        return False
+    return True
 
 
 @router.get("/catalog")
 def list_report_catalog(ctx: AuthContext = Depends(require_permission("reports.read"))):
-    if ctx.role in FEE_AUTHORIZED_ROLES:
-        return REPORT_CATALOG
-    return [r for r in REPORT_CATALOG if r["id"] not in FEE_REPORT_TYPES]
+    return [r for r in REPORT_CATALOG if _is_report_allowed(ctx.role, r["id"])]
 
 
 @router.get("/{report_type}")
@@ -192,10 +211,10 @@ def generate_report(
     ctx: AuthContext = Depends(require_permission("reports.read")),
     db: Session = Depends(get_db),
 ):
-    if report_type in FEE_REPORT_TYPES and ctx.role not in FEE_AUTHORIZED_ROLES:
+    if not _is_report_allowed(ctx.role, report_type):
         raise HTTPException(
             status_code=403,
-            detail="Fee reports are restricted strictly to Super Admin, School Admin, and Accountant.",
+            detail=f"Role '{ctx.role}' is not authorized to access report '{report_type}'.",
         )
     title, headers, rows = _build_report_dataset(
         db, ctx.school_id, report_type, academic_year_id, class_id, section_id, date_from, date_to, search

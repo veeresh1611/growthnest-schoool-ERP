@@ -20,6 +20,7 @@ from app.models.academics import (
     ClassTeacher,
     CurriculumItem,
     HomeworkAssignment,
+    LessonPlan,
     SchoolBoardConfig,
     SchoolClass,
     Section,
@@ -50,6 +51,7 @@ from app.models.fees import (
     FeeReminder,
     FeeStructure,
     FeeStructureItem,
+    SchoolExpense,
     StudentFeeAccount,
 )
 from app.models.exams import (
@@ -87,6 +89,7 @@ from app.models.operations import (
     StaffProfile,
     StationeryItem,
     StudentTransportAllocation,
+    TimetableApproval,
     TimetableEntry,
     TransportRoute,
     Vehicle,

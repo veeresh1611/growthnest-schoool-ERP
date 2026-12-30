@@ -137,3 +137,21 @@ class FeeReminder(TimestampMixin, TenantScopedMixin, Base):
     delivery_status: Mapped[str] = mapped_column(String(30), default="queued_in_app")
     sent_by_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id"), nullable=True)
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SchoolExpense(TimestampMixin, TenantScopedMixin, Base):
+    """Operational expense ledger managed by Accountant / School Admin."""
+    __tablename__ = "school_expenses"
+
+    academic_year_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("academic_years.id"), nullable=True, index=True)
+    expense_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String(60), nullable=False, index=True)  # Utilities | Maintenance | Stationery | Salaries | Events | Infrastructure | Other
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    vendor_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    payment_mode: Mapped[str] = mapped_column(String(30), default="bank_transfer")  # cash | upi | bank_transfer | cheque
+    reference_no: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    remarks: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="recorded")  # recorded | cancelled
+    recorded_by_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id"), nullable=True)
+

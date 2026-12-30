@@ -34,20 +34,19 @@ import {
 
 const ASSIGNABLE_ROLES = [
   'principal',
-  'accountant',
   'teacher',
-  'parent',
-  'student',
-  'hr_manager',
-  'other_staff',
+  'accountant',
   'school_admin',
 ];
 
-export default function UserManagementPage() {
+export default function UserManagementPage({ embedded = false, initialTab = 'users' }) {
   const { activeSchool, user: currentUser } = useAuth();
   const toast = useToast();
 
-  const [tab, setTab] = useState('users');
+  const [tab, setTab] = useState(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   const [loading, setLoading] = useState(true);
   const [userData, setUserData] = useState({ total: 0, active_count: 0, role_counts: {}, items: [] });
   const [classes, setClasses] = useState([]);

@@ -11,6 +11,8 @@ import {
   RotateCcw,
   Percent,
   Bell,
+  TrendingDown,
+  Trash2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -67,6 +69,11 @@ export default function FeesPage() {
   const [categories, setCategories] = useState([]);
   const [refunds, setRefunds] = useState([]);
   const [classes, setClasses] = useState([]);
+  const [expensesData, setExpensesData] = useState({ total_amount: 0, this_month_amount: 0, by_category: [], items: [] });
+
+  const canReadDetailed = hasPermission('fees.read');
+  const canManageExpenses = hasPermission('fees.expenses');
+  const isSummaryOnly = !canReadDetailed && hasPermission('fees.summary');
 
   const [activeReceipt, setActiveReceipt] = useState(null);
   const [collectAcc, setCollectAcc] = useState(null);
@@ -77,40 +84,73 @@ export default function FeesPage() {
   const [refundForm, setRefundForm] = useState({ amount: '', refund_mode: 'bank_transfer', transaction_ref: '', reason: '' });
   const [structOpen, setStructOpen] = useState(false);
   const [structForm, setStructForm] = useState({ class_id: '', name: '', frequency: 'quarterly', due_date: todayISO(), amount: '35000', fee_category_id: '' });
+  const [expenseOpen, setExpenseOpen] = useState(false);
+  const [expenseForm, setExpenseForm] = useState({ expense_date: todayISO(), category: 'Utilities', title: '', vendor_name: '', amount: '', payment_mode: 'bank_transfer', reference_no: '', remarks: '' });
 
   const loadAll = async () => {
     setLoading(true);
     try {
       const ayQs = selectedYearId ? `academic_year_id=${selectedYearId}` : '';
-      const [an, accs, pays, defs, str, cats, refs, cls] = await Promise.all([
-        api.get(`/fees/analytics?period_mode=${periodMode}${ayQs ? '&' + ayQs : ''}`),
-        api.get(`/fees/accounts${ayQs ? '?' + ayQs : ''}`),
-        api.get('/fees/payments'),
-        api.get(`/fees/defaulters${ayQs ? '?' + ayQs : ''}`),
-        api.get(`/fees/structures${ayQs ? '?' + ayQs : ''}`),
-        api.get('/fees/categories'),
-        api.get('/fees/refunds'),
-        api.get('/academics/classes'),
-      ]);
+      const an = await api.get(`/fees/analytics?period_mode=${periodMode}${ayQs ? '&' + ayQs : ''}`);
       setAnalytics(an);
-      setAccounts(accs);
-      setPayments(pays);
-      setDefaulters(defs);
-      setStructures(str);
-      setCategories(cats);
-      setRefunds(refs);
-      setClasses(cls);
-      if (cls.length && !structForm.class_id) setStructForm((s) => ({ ...s, class_id: cls[0].id, fee_category_id: cats[0]?.id || '' }));
+      if (canReadDetailed) {
+        const [accs, pays, defs, str, cats, refs, cls, exp] = await Promise.all([
+          api.get(`/fees/accounts${ayQs ? '?' + ayQs : ''}`),
+          api.get('/fees/payments'),
+          api.get(`/fees/defaulters${ayQs ? '?' + ayQs : ''}`),
+          api.get(`/fees/structures${ayQs ? '?' + ayQs : ''}`),
+          api.get('/fees/categories'),
+          api.get('/fees/refunds'),
+          api.get('/academics/classes'),
+          canManageExpenses ? api.get(`/fees/expenses${ayQs ? '?' + ayQs : ''}`) : Promise.resolve({ total_amount: 0, this_month_amount: 0, by_category: [], items: [] }),
+        ]);
+        setAccounts(accs);
+        setPayments(pays);
+        setDefaulters(defs);
+        setStructures(str);
+        setCategories(cats);
+        setRefunds(refs);
+        setClasses(cls);
+        setExpensesData(exp);
+        if (cls.length && !structForm.class_id) setStructForm((s) => ({ ...s, class_id: cls[0].id, fee_category_id: cats[0]?.id || '' }));
 
-      const receiptParam = searchParams.get('receipt');
-      if (receiptParam) {
-        const r = await api.get(`/fees/receipts/${receiptParam}`);
-        setActiveReceipt(r);
+        const receiptParam = searchParams.get('receipt');
+        if (receiptParam) {
+          const r = await api.get(`/fees/receipts/${receiptParam}`);
+          setActiveReceipt(r);
+        }
       }
     } catch (err) {
       toast.error(err.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRecordExpense = async (e) => {
+    e.preventDefault();
+    try {
+      await api.post('/fees/expenses', {
+        academic_year_id: selectedYearId || null,
+        ...expenseForm,
+        amount: Number(expenseForm.amount),
+      });
+      toast.success('School expense recorded');
+      setExpenseOpen(false);
+      setExpenseForm({ expense_date: todayISO(), category: 'Utilities', title: '', vendor_name: '', amount: '', payment_mode: 'bank_transfer', reference_no: '', remarks: '' });
+      loadAll();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  const handleCancelExpense = async (id) => {
+    try {
+      await api.del(`/fees/expenses/${id}`);
+      toast.success('Expense cancelled & logged in audit trail');
+      loadAll();
+    } catch (err) {
+      toast.error(err.message);
     }
   };
 
@@ -211,19 +251,30 @@ export default function FeesPage() {
   return (
     <div>
       <PageHeader
-        title="Fees & Finance Management"
-        subtitle="Indian Rupee (₹) fee structures, transaction-safe collection, white-label printable receipts, refunds & live analytics"
+        title={isSummaryOnly ? 'Financial Summary Overview (Read-Only)' : 'Fees & Accounts Management'}
+        subtitle={
+          isSummaryOnly
+            ? 'Principal financial summary — fee collection, concessions, refunds & expenses are managed by the Accountant'
+            : 'Indian Rupee (₹) fee structures, transaction-safe collection, printable receipts, refunds & school expenses'
+        }
         actions={
-          <>
-            <button onClick={() => api.downloadFile('/fees/defaulters?export=excel', 'fee_defaulters.xlsx')} className={btnSecondary}>
-              <Download className="h-4 w-4" /> Export Defaulters Excel
-            </button>
-            {hasPermission('fees.write') && (
-              <button onClick={() => setStructOpen(true)} className={btnPrimary}>
-                <Plus className="h-4 w-4" /> New Fee Structure
+          !isSummaryOnly && (
+            <>
+              <button onClick={() => api.downloadFile('/fees/defaulters?export=excel', 'fee_defaulters.xlsx')} className={btnSecondary}>
+                <Download className="h-4 w-4" /> Export Defaulters Excel
               </button>
-            )}
-          </>
+              {canManageExpenses && (
+                <button onClick={() => setExpenseOpen(true)} className={btnSecondary}>
+                  <TrendingDown className="h-4 w-4" /> Record Expense
+                </button>
+              )}
+              {hasPermission('fees.write') && (
+                <button onClick={() => setStructOpen(true)} className={btnPrimary}>
+                  <Plus className="h-4 w-4" /> New Fee Structure
+                </button>
+              )}
+            </>
+          )
         }
       />
 
@@ -234,21 +285,24 @@ export default function FeesPage() {
         <StatCard label="Total Outstanding" value={formatINR(s.total_outstanding)} icon={AlertTriangle} accent="amber" />
         <StatCard label="Collection Rate" value={`${s.collection_percentage}%`} icon={TrendingUp} accent="brand" />
         <StatCard label="Today's Collection" value={formatINR(s.today_collection)} icon={IndianRupee} accent="blue" />
-        <StatCard label="This Month" value={formatINR(s.this_month_collection)} icon={Wallet} accent="emerald" />
+        <StatCard label={canManageExpenses ? 'Total Expenses' : 'This Month'} value={formatINR(canManageExpenses ? expensesData.total_amount : s.this_month_collection)} icon={canManageExpenses ? TrendingDown : Wallet} accent={canManageExpenses ? 'gold' : 'emerald'} />
       </div>
 
-      <Tabs
-        active={tab}
-        onChange={setTab}
-        tabs={[
-          { id: 'analytics', label: 'Fee Analytics Charts' },
-          { id: 'collect', label: `Collect Fees & Accounts (${accounts.length})` },
-          { id: 'payments', label: `Payment History & Receipts (${payments.length})` },
-          { id: 'defaulters', label: `Fee Defaulters (${defaulters.length})` },
-          { id: 'structures', label: `Fee Structures (${structures.length})` },
-          { id: 'refunds', label: `Refunds & Reversals (${refunds.length})` },
-        ]}
-      />
+      {!isSummaryOnly && (
+        <Tabs
+          active={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'analytics', label: 'Analytics' },
+            { id: 'collect', label: `Fee Ledger (${accounts.length})` },
+            { id: 'payments', label: `Receipts (${payments.length})` },
+            { id: 'defaulters', label: `Defaulters (${defaulters.length})` },
+            { id: 'structures', label: `Structures (${structures.length})` },
+            { id: 'refunds', label: `Refunds (${refunds.length})` },
+            ...(canManageExpenses ? [{ id: 'expenses', label: `Expenses (${expensesData.items.length})` }] : []),
+          ]}
+        />
+      )}
 
       {/* TAB 1: COMPLETE FEE ANALYTICS */}
       {tab === 'analytics' && (
@@ -507,6 +561,48 @@ export default function FeesPage() {
         </Card>
       )}
 
+      {/* TAB 7: SCHOOL EXPENSE MANAGEMENT */}
+      {tab === 'expenses' && canManageExpenses && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard label="Total Recorded Expenses" value={formatINR(expensesData.total_amount)} icon={TrendingDown} accent="gold" />
+            <StatCard label="This Month Expenses" value={formatINR(expensesData.this_month_amount)} icon={IndianRupee} accent="amber" />
+            <StatCard label="Net Cashflow (Collected - Expenses)" value={formatINR((s.total_collected || 0) - (expensesData.total_amount || 0))} icon={Wallet} accent="brand" />
+          </div>
+          <Card
+            title="School Operational Expense Ledger"
+            subtitle="All expenses are logged with immutable audit trail"
+            action={
+              <button onClick={() => setExpenseOpen(true)} className={btnPrimary}>
+                <Plus className="h-4 w-4" /> Record Expense
+              </button>
+            }
+          >
+            <DataTable
+              data={expensesData.items}
+              columns={[
+                { header: 'Date', accessor: 'expense_date_display' },
+                { header: 'Category', accessor: 'category' },
+                { header: 'Description / Title', accessor: 'title', sortable: true },
+                { header: 'Vendor', accessor: 'vendor_name' },
+                { header: 'Mode', accessor: 'payment_mode' },
+                { header: 'Ref No', accessor: 'reference_no' },
+                { header: 'Amount', align: 'right', render: (r) => <strong className="text-red-700 dark:text-red-400">{formatINR(r.amount)}</strong> },
+                {
+                  header: 'Action',
+                  align: 'right',
+                  render: (r) => (
+                    <button onClick={() => handleCancelExpense(r.id)} className="text-red-600 hover:text-red-700 p-1" title="Cancel Expense">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  ),
+                },
+              ]}
+            />
+          </Card>
+        </div>
+      )}
+
       {/* COLLECT FEE MODAL */}
       <Modal open={!!collectAcc} onClose={() => setCollectAcc(null)} title="Collect Fee Payment" subtitle={collectAcc ? `${collectAcc.student_name} (${collectAcc.admission_number}) — Balance: ${formatINR(collectAcc.balance_amount)}` : ''}>
         <form onSubmit={handleCollectSubmit} className="space-y-3">
@@ -589,6 +685,49 @@ export default function FeesPage() {
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setStructOpen(false)} className={btnSecondary}>Cancel</button>
             <button type="submit" className={btnPrimary}>Create & Assign</button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* RECORD EXPENSE MODAL */}
+      <Modal open={expenseOpen} onClose={() => setExpenseOpen(false)} title="Record School Expense">
+        <form onSubmit={handleRecordExpense} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-medium block mb-1">Expense Date *</label>
+              <input type="date" required value={expenseForm.expense_date} onChange={(e) => setExpenseForm({ ...expenseForm, expense_date: e.target.value })} className={inputCls} />
+            </div>
+            <div>
+              <label className="text-xs font-medium block mb-1">Category *</label>
+              <select value={expenseForm.category} onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })} className={inputCls}>
+                <option>Utilities</option>
+                <option>Maintenance</option>
+                <option>Stationery</option>
+                <option>Salaries</option>
+                <option>Events</option>
+                <option>Infrastructure</option>
+                <option>Other</option>
+              </select>
+            </div>
+          </div>
+          <input required placeholder="Expense Title (e.g. Electricity Bill — April)" value={expenseForm.title} onChange={(e) => setExpenseForm({ ...expenseForm, title: e.target.value })} className={inputCls} />
+          <div className="grid grid-cols-2 gap-3">
+            <input placeholder="Vendor / Payee Name" value={expenseForm.vendor_name} onChange={(e) => setExpenseForm({ ...expenseForm, vendor_name: e.target.value })} className={inputCls} />
+            <input type="number" step="0.01" min="1" required placeholder="Amount (₹) *" value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} className={inputCls} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <select value={expenseForm.payment_mode} onChange={(e) => setExpenseForm({ ...expenseForm, payment_mode: e.target.value })} className={inputCls}>
+              <option value="bank_transfer">Bank Transfer</option>
+              <option value="upi">UPI</option>
+              <option value="cash">Cash</option>
+              <option value="cheque">Cheque</option>
+            </select>
+            <input placeholder="Voucher / Ref No" value={expenseForm.reference_no} onChange={(e) => setExpenseForm({ ...expenseForm, reference_no: e.target.value })} className={inputCls} />
+          </div>
+          <textarea rows={2} placeholder="Remarks (optional)" value={expenseForm.remarks} onChange={(e) => setExpenseForm({ ...expenseForm, remarks: e.target.value })} className={inputCls} />
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setExpenseOpen(false)} className={btnSecondary}>Cancel</button>
+            <button type="submit" className={btnPrimary}>Save Expense</button>
           </div>
         </form>
       </Modal>

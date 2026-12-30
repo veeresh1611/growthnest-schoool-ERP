@@ -8,11 +8,10 @@ import { btnPrimary, inputCls, Modal } from '../../components/ui/Primitives';
 
 const DEMO_PRESETS = [
   { label: 'Platform Super Admin', id: 'superadmin@growthnest.in', code: '', tag: 'SaaS Owner' },
-  { label: 'Sunrise Admin (admin@sps)', id: 'admin@sps', code: 'SPS', tag: 'CBSE · School 1' },
-  { label: 'Sunrise Accountant (ACC001)', id: 'ACC001', code: 'SPS', tag: 'Fees & Receipts' },
-  { label: 'Sunrise Teacher (TCH001)', id: 'TCH001', code: 'SPS', tag: 'Academics' },
-  { label: 'Sunrise Parent (PAR001)', id: 'PAR001', code: 'SPS', tag: '2 Children Portal' },
-  { label: 'Sunrise Student (STU001)', id: 'STU001', code: 'SPS', tag: 'Student Portal' },
+  { label: 'School Admin (admin@sps)', id: 'admin@sps', code: 'SPS', tag: 'CBSE · Setup & Users' },
+  { label: 'Principal (PRI001)', id: 'PRI001', code: 'SPS', tag: 'Academic Oversight' },
+  { label: 'Teacher (TCH001)', id: 'TCH001', code: 'SPS', tag: 'Assigned Classes' },
+  { label: 'Accountant (ACC001)', id: 'ACC001', code: 'SPS', tag: 'Fees & Expenses' },
   { label: 'Oxford Admin (admin@ois)', id: 'admin@ois', code: 'OIS', tag: 'ICSE · School 2' },
 ];
 
@@ -43,8 +42,6 @@ export default function LoginPage() {
   const redirectAfterLogin = (me) => {
     const role = me?.user?.role;
     if (role === 'platform_super_admin') navigate('/platform');
-    else if (role === 'parent') navigate('/parent-portal');
-    else if (role === 'student') navigate('/student-portal');
     else navigate('/dashboard');
   };
 
@@ -155,18 +152,18 @@ export default function LoginPage() {
 
           <div className="mt-12 space-y-5">
             <h2 className="text-2xl font-semibold leading-snug text-white">
-              One centralized login for Super Admins, Schools, Teachers, Accountants, Parents &amp; Students.
+              Internal School Administration ERP for School Admins, Principals, Teachers &amp; Accountants.
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Sign in with your auto-generated ERP Login ID (like <code className="text-gold-300">admin@sps</code>,{' '}
-              <code className="text-gold-300">TCH001</code>, <code className="text-gold-300">ACC001</code>,{' '}
-              <code className="text-gold-300">PAR001</code>, <code className="text-gold-300">STU001</code>) or registered email — no Gmail account required.
+              Sign in with your internal ERP Login ID (like <code className="text-gold-300">admin@sps</code>,{' '}
+              <code className="text-gold-300">PRI001</code>, <code className="text-gold-300">TCH001</code>,{' '}
+              <code className="text-gold-300">ACC001</code>) or registered email — no Gmail account required.
             </p>
             <div className="grid grid-cols-2 gap-3 pt-4">
               {[
                 ['Multi-School Isolation', 'Tenant-scoped DB & RLS'],
-                ['Auto ERP Login IDs', 'ACC001 · TCH001 · PAR001'],
-                ['Granular RBAC', 'Backend & UI enforced'],
+                ['Auto Staff Login IDs', 'PRI001 · TCH001 · ACC001'],
+                ['4 Role Workspaces', 'Admin · Principal · Teacher · Accounts'],
                 ['White-Label Receipts', 'Your school logo & letterhead'],
               ].map(([t, d]) => (
                 <div key={t} className="rounded-md border border-slate-800 bg-slate-900/60 p-3">
@@ -213,7 +210,7 @@ export default function LoginPage() {
                 <div className="mb-6">
                   <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Sign in to your workspace</h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Enter your internal ERP Login ID (e.g. TCH001, ACC001, PAR001, STU001, admin@sps) or Email.
+                    Enter your internal staff ERP Login ID (e.g. admin@sps, PRI001, TCH001, ACC001) or Email.
                   </p>
                 </div>
 

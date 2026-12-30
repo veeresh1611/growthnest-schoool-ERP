@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 from app.core.audit import record_audit_log
 from app.core.database import get_db, utcnow
 from app.core.formatting import format_date_in
-from app.core.permissions import FEE_AUTHORIZED_ROLES, ROLE_PARENT, ROLE_STUDENT, AuthContext, require_permission
+from app.core.permissions import FEE_AUTHORIZED_ROLES, ROLE_PARENT, ROLE_STUDENT, ROLE_TEACHER, AuthContext, require_permission
+from app.services.teacher_scope import get_teacher_scope
 from app.core.storage import storage_service
 from app.models.academics import AcademicYear, SchoolClass, Section
 from app.models.attendance import StudentAttendance
@@ -249,9 +250,13 @@ def list_students(
     sec_map = {s.id: s.name for s in db.query(Section).filter(Section.school_id == ctx.school_id).all()}
 
     all_students = q.order_by(Student.admission_number.asc()).all()
+    teacher_scope = get_teacher_scope(db, ctx.school_id, ctx.user_id, academic_year_id=ay.id if ay else None) if ctx.role == ROLE_TEACHER else None
     filtered = []
     for st in all_students:
         enr = enroll_map.get(st.id)
+        if teacher_scope is not None:
+            if not enr or not teacher_scope.can_access_class_section(enr.class_id, enr.section_id):
+                continue
         if class_id and (not enr or enr.class_id != class_id):
             continue
         if section_id and (not enr or enr.section_id != section_id):
@@ -750,6 +755,15 @@ def get_student_profile(
     st = db.query(Student).filter(Student.id == student_id, Student.school_id == ctx.school_id, Student.deleted_at.is_(None)).first()
     if not st:
         raise HTTPException(status_code=404, detail="Student not found")
+
+    if ctx.role == ROLE_TEACHER:
+        scope = get_teacher_scope(db, ctx.school_id, ctx.user_id)
+        enrs = db.query(StudentEnrollment).filter(
+            StudentEnrollment.school_id == ctx.school_id,
+            StudentEnrollment.student_id == st.id,
+        ).all()
+        if not any(scope.can_access_class_section(e.class_id, e.section_id) for e in enrs):
+            raise HTTPException(status_code=403, detail="Access denied: student is not in your assigned classes.")
 
     cls_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == ctx.school_id).all()}
     sec_map = {s.id: s.name for s in db.query(Section).filter(Section.school_id == ctx.school_id).all()}

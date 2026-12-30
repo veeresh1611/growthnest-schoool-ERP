@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from app.core.audit import record_audit_log
 from app.core.database import get_db, utcnow
 from app.core.formatting import format_date_in
-from app.core.permissions import AuthContext, require_permission, require_school_context
+from app.core.permissions import ROLE_TEACHER, AuthContext, require_permission, require_school_context
+from app.services.teacher_scope import assert_teacher_subject_access, get_teacher_scope
 from app.models.academics import AcademicYear, SchoolClass, Section, Subject
 from app.models.core import School, SchoolSetting
 from app.models.exams import (
@@ -154,7 +155,7 @@ def create_exam_type(
 @router.get("")
 def list_examinations(
     academic_year_id: Optional[str] = None,
-    ctx: AuthContext = Depends(require_school_context),
+    ctx: AuthContext = Depends(require_permission("exams.read")),
     db: Session = Depends(get_db),
 ):
     q = db.query(Examination).filter(Examination.school_id == ctx.school_id)
@@ -195,13 +196,16 @@ def create_examination(
 def list_exam_schedules(
     exam_id: str,
     class_id: Optional[str] = None,
-    ctx: AuthContext = Depends(require_school_context),
+    ctx: AuthContext = Depends(require_permission("exams.read")),
     db: Session = Depends(get_db),
 ):
     q = db.query(ExamSchedule).filter(ExamSchedule.school_id == ctx.school_id, ExamSchedule.examination_id == exam_id)
     if class_id:
         q = q.filter(ExamSchedule.class_id == class_id)
     rows = q.order_by(ExamSchedule.exam_date.asc()).all()
+    if ctx.role == ROLE_TEACHER:
+        scope = get_teacher_scope(db, ctx.school_id, ctx.user_id)
+        rows = [s for s in rows if scope.can_access_subject(s.class_id, s.subject_id)]
     cls_map = {c.id: c.name for c in db.query(SchoolClass).filter(SchoolClass.school_id == ctx.school_id).all()}
     sub_map = {s.id: s.name for s in db.query(Subject).filter(Subject.school_id == ctx.school_id).all()}
     return [
@@ -245,6 +249,10 @@ def get_schedule_marks(
     if not sched:
         raise HTTPException(status_code=404, detail="Schedule not found")
     ex = db.query(Examination).filter(Examination.id == exam_id, Examination.school_id == ctx.school_id).first()
+    if ctx.role == ROLE_TEACHER:
+        assert_teacher_subject_access(
+            db, ctx.school_id, ctx.user_id, sched.class_id, sched.subject_id, academic_year_id=ex.academic_year_id if ex else None
+        )
 
     students = (
         db.query(StudentEnrollment, Student)
@@ -291,6 +299,11 @@ def save_bulk_marks(
     sched = db.query(ExamSchedule).filter(ExamSchedule.id == payload.exam_schedule_id, ExamSchedule.school_id == ctx.school_id).first()
     if not sched:
         raise HTTPException(status_code=404, detail="Exam schedule not found")
+    ex = db.query(Examination).filter(Examination.id == exam_id, Examination.school_id == ctx.school_id).first()
+    if ctx.role == ROLE_TEACHER:
+        assert_teacher_subject_access(
+            db, ctx.school_id, ctx.user_id, sched.class_id, sched.subject_id, academic_year_id=ex.academic_year_id if ex else None
+        )
 
     saved = 0
     for entry in payload.entries:

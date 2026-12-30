@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2, Edit3, Clock, DoorOpen } from 'lucide-react';
+import { Plus, Trash2, Edit3, Clock, DoorOpen, ShieldCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -26,8 +26,8 @@ const ALL_DAYS = [
   { id: 7, name: 'Sunday' },
 ];
 
-export default function TimetablePage() {
-  const { selectedYearId, hasPermission } = useAuth();
+export default function TimetablePage({ embedded = false }) {
+  const { selectedYearId, hasPermission, user } = useAuth();
   const toast = useToast();
 
   const [tab, setTab] = useState('grid');
@@ -37,6 +37,7 @@ export default function TimetablePage() {
   const [rooms, setRooms] = useState([]);
   const [periods, setPeriods] = useState([]);
   const [entries, setEntries] = useState([]);
+  const [approvals, setApprovals] = useState([]);
   const [classId, setClassId] = useState('');
   const [sectionId, setSectionId] = useState('');
   const [includeSunday, setIncludeSunday] = useState(false);
@@ -53,7 +54,9 @@ export default function TimetablePage() {
   const [roomModal, setRoomModal] = useState(null);
 
   const canWriteTT = hasPermission('timetable.write');
+  const canApproveTT = hasPermission('timetable.approve');
   const canWriteRooms = hasPermission('academics.write');
+  const isTeacher = user?.role === 'teacher';
 
   const loadMeta = async () => {
     const [cls, subs, tchs, rms, pers] = await Promise.all([
@@ -87,19 +90,42 @@ export default function TimetablePage() {
   }, []);
 
   const loadEntries = async () => {
-    if (!classId || !sectionId) return;
+    if (!isTeacher && (!classId || !sectionId)) return;
     setLoading(true);
     try {
-      const list = await api.get(
-        `/timetable/entries?class_id=${classId}&section_id=${sectionId}&academic_year_id=${selectedYearId}`
-      );
+      const qs = isTeacher
+        ? `academic_year_id=${selectedYearId}`
+        : `class_id=${classId}&section_id=${sectionId}&academic_year_id=${selectedYearId}`;
+      const [list, appr] = await Promise.all([
+        api.get(`/timetable/entries?${qs}`),
+        api.get(`/timetable/approvals?academic_year_id=${selectedYearId}`).catch(() => []),
+      ]);
       setEntries(list);
+      setApprovals(appr || []);
     } catch (err) {
       toast.error(err.message);
     } finally {
       setLoading(false);
     }
   };
+
+  const toggleApproval = async (nextStatus) => {
+    if (!classId || !sectionId) return;
+    try {
+      await api.post('/timetable/approvals', {
+        academic_year_id: selectedYearId,
+        class_id: classId,
+        section_id: sectionId,
+        status: nextStatus,
+      });
+      toast.success(nextStatus === 'approved' ? 'Timetable approved by Principal' : 'Timetable reverted to Draft');
+      loadEntries();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  const currentApproval = approvals.find((a) => a.class_id === classId && a.section_id === sectionId);
 
   useEffect(() => {
     loadEntries();
@@ -213,82 +239,99 @@ export default function TimetablePage() {
 
   return (
     <div>
-      <PageHeader
-        title="Timetable, Timings & Rooms"
-        subtitle="Configure custom school timings, days (Mon–Sat / Sun), room numbers, and conflict-checked weekly schedules"
-        actions={
-          <div className="flex flex-wrap gap-2">
-            {tab === 'grid' && (
-              <>
-                <select
-                  value={classId}
-                  onChange={(e) => {
-                    const c = classes.find((x) => x.id === e.target.value);
-                    setClassId(e.target.value);
-                    setSectionId(c?.sections?.[0]?.id || '');
-                  }}
-                  className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
-                >
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={sectionId}
-                  onChange={(e) => setSectionId(e.target.value)}
-                  className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
-                >
-                  {(activeCls?.sections || []).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      Section {s.name}
-                    </option>
-                  ))}
-                </select>
-                <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs cursor-pointer">
-                  <input type="checkbox" checked={includeSunday} onChange={(e) => setIncludeSunday(e.target.checked)} />
-                  Include Sunday
-                </label>
-                {canWriteTT && (
-                  <button onClick={() => setAddOpen(true)} className={btnPrimary}>
-                    <Plus className="h-4 w-4" /> Assign Slot
-                  </button>
-                )}
-              </>
-            )}
-            {tab === 'periods' && canWriteTT && (
-              <button
-                onClick={() => {
-                  const nextNo = (periods[periods.length - 1]?.period_number || 0) + 1;
-                  const lastEnd = periods[periods.length - 1]?.end_time || '08:30';
-                  setPeriodModal({
-                    mode: 'create',
-                    period_number: nextNo,
-                    name: `Period ${nextNo}`,
-                    start_time: lastEnd,
-                    end_time: '15:30',
-                    is_break: false,
-                  });
+      {!embedded && (
+        <PageHeader
+          title="Timetable, Timings & Rooms"
+          subtitle="Configure custom school timings, days (Mon–Sat / Sun), room numbers, and conflict-checked weekly schedules"
+        />
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {tab === 'grid' && !isTeacher && (
+            <>
+              <select
+                value={classId}
+                onChange={(e) => {
+                  const c = classes.find((x) => x.id === e.target.value);
+                  setClassId(e.target.value);
+                  setSectionId(c?.sections?.[0]?.id || '');
                 }}
-                className={btnPrimary}
+                className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
               >
-                <Clock className="h-4 w-4" /> Add Period / Break
-              </button>
-            )}
-            {tab === 'rooms' && canWriteRooms && (
-              <button
-                onClick={() =>
-                  setRoomModal({ mode: 'create', name: '', building: 'Main Block', floor: '1st Floor', capacity: 40, room_type: 'Classroom' })
-                }
-                className={btnPrimary}
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={sectionId}
+                onChange={(e) => setSectionId(e.target.value)}
+                className="rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
               >
-                <DoorOpen className="h-4 w-4" /> Add Room Number
-              </button>
-            )}
-          </div>
-        }
-      />
+                {(activeCls?.sections || []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Section {s.name}
+                  </option>
+                ))}
+              </select>
+              <StatusBadge status={currentApproval?.status === 'approved' ? 'approved' : 'draft'} />
+              {canApproveTT && (
+                <button
+                  onClick={() => toggleApproval(currentApproval?.status === 'approved' ? 'draft' : 'approved')}
+                  className={currentApproval?.status === 'approved' ? btnSecondary : btnPrimary}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {currentApproval?.status === 'approved' ? 'Revert Draft' : 'Approve Timetable'}
+                </button>
+              )}
+            </>
+          )}
+          {tab === 'grid' && (
+            <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs cursor-pointer">
+              <input type="checkbox" checked={includeSunday} onChange={(e) => setIncludeSunday(e.target.checked)} />
+              Include Sunday
+            </label>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {tab === 'grid' && canWriteTT && (
+            <button onClick={() => setAddOpen(true)} className={btnPrimary}>
+              <Plus className="h-4 w-4" /> Assign Slot
+            </button>
+          )}
+          {tab === 'periods' && canWriteTT && (
+            <button
+              onClick={() => {
+                const nextNo = (periods[periods.length - 1]?.period_number || 0) + 1;
+                const lastEnd = periods[periods.length - 1]?.end_time || '08:30';
+                setPeriodModal({
+                  mode: 'create',
+                  period_number: nextNo,
+                  name: `Period ${nextNo}`,
+                  start_time: lastEnd,
+                  end_time: '15:30',
+                  is_break: false,
+                });
+              }}
+              className={btnPrimary}
+            >
+              <Clock className="h-4 w-4" /> Add Period / Break
+            </button>
+          )}
+          {tab === 'rooms' && canWriteRooms && (
+            <button
+              onClick={() =>
+                setRoomModal({ mode: 'create', name: '', building: 'Main Block', floor: '1st Floor', capacity: 40, room_type: 'Classroom' })
+              }
+              className={btnPrimary}
+            >
+              <DoorOpen className="h-4 w-4" /> Add Room Number
+            </button>
+          )}
+        </div>
+      </div>
 
       <Tabs
         active={tab}

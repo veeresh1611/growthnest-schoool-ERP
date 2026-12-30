@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.core.database import get_db, utcnow
 from app.core.permissions import (
     ALL_ROLES,
+    BLOCKED_PORTAL_ROLES,
     ROLE_PLATFORM_SUPER_ADMIN,
     AuthContext,
     get_current_context,
@@ -356,6 +357,11 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Your account for this school has been deactivated.",
+            )
+        if membership.role in BLOCKED_PORTAL_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This School Administration ERP is exclusively for internal school administrators and staff. Parent and Student portals are disabled.",
             )
         if school.status != "active":
             raise HTTPException(
